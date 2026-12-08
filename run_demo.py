@@ -42,7 +42,7 @@ def step(n, title):
 
 def main():
     print(LINE)
-    print("校园办事通 · 多智能体助手 —— 赛题2 样题项目演示")
+    print("校园办事通 · 多智能体助手 —— 赛题2 演示")
     print(LINE)
     print(f"模型：{llm_mode_desc()}")
     print("（没有配置 API Key 时会自动使用本地模拟模型，流程完全一致；")
