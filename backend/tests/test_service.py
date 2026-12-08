@@ -1,0 +1,210 @@
+import base64
+import gzip
+import http.client
+import json
+import sqlite3
+import tempfile
+import threading
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from unittest.mock import patch
+
+from backend import auth, db, seed, service, store
+
+
+PHOTO = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jN9sAAAAASUVORK5CYII="
+PASSWORD = "Regression-test-42"
+VISION = {"backend": "vision_api", "fault_type": "水电", "urgency": "紧急",
+          "confidence": 0.95, "need_confirm": False, "reason": "测试模型返回"}
+
+
+class ServiceTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        temp = cls.enterClassContext(tempfile.TemporaryDirectory())
+        db_path = str(Path(temp) / "campus.db")
+        cls.enterClassContext(patch.object(db, "DB_FILE", db_path))
+        cls.enterClassContext(patch.object(service, "DB_FILE", db_path))
+        cls.enterClassContext(patch.object(service, "UPLOAD_DIR", str(Path(temp) / "uploads")))
+        cls.enterClassContext(patch.object(service.Handler, "log_message"))
+        cls.enterClassContext(patch.object(service, "_ROUTER", None))
+
+        # Install the previous schema and a historical ticket before applying startup migrations.
+        with sqlite3.connect(db_path) as conn:
+            conn.executescript(Path(db.SCHEMA_PATH).read_text(encoding="utf-8"))
+            conn.execute("INSERT INTO tickets(ticket_id,location,category,description,status,created_at,updated_at)"
+                         " VALUES(?,?,?,?,?,?,?)",
+                         ("BX20260101-0001", "历史地点", "水电", "旧记录", "已完工", "2026-01-01", "2026-01-01"))
+        conn.close()
+        cls.addClassCleanup(db.close_connection)
+        cls.enterClassContext(patch("vision_plugin.VISION_API_KEY", ""))
+        cls.enterClassContext(patch("llm.OPENAI_API_KEY", ""))
+        db.init_db()
+        db.init_db()
+        seed.seed_kb()
+        seed.seed_policies()
+        seed.seed_eval_cases()
+        for uid, role in (("student-a", "学生"), ("student-b", "学生"), ("admin", "管理员")):
+            salt, digest, iterations = auth.hash_password(PASSWORD)
+            store.upsert_user(uid, uid, role, "", salt, digest, iterations)
+
+        cls.server = service.ThreadingHTTPServer(("127.0.0.1", 0), service.Handler)
+        thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
+        thread.start()
+        cls.addClassCleanup(cls.server.server_close)
+        cls.addClassCleanup(thread.join, 5)
+        cls.addClassCleanup(cls.server.shutdown)
+
+        cls.cookies = {}
+        for uid in ("student-a", "student-b", "admin"):
+            status, headers, _ = cls.request("POST", "/api/login", {"user_id": uid, "password": PASSWORD})
+            if status != 200:
+                raise RuntimeError(f"测试账号登录失败 ({status})")
+            cls.cookies[uid] = headers["Set-Cookie"].split(";", 1)[0]
+
+    @classmethod
+    def request(cls, method, path, payload=None, user=None, headers=None):
+        conn = http.client.HTTPConnection("127.0.0.1", cls.server.server_port, timeout=15)
+        try:
+            request_headers = dict(headers or {})
+            if user:
+                request_headers["Cookie"] = cls.cookies[user]
+            if payload is not None:
+                request_headers.setdefault("Content-Type", "application/json")
+                if not isinstance(payload, bytes):
+                    payload = json.dumps(payload, ensure_ascii=False).encode()
+            conn.request(method, path, body=payload, headers=request_headers)
+            resp = conn.getresponse()
+            body = resp.read()
+            if resp.headers.get_content_type() == "application/json":
+                body = json.loads(body)
+            return resp.status, resp.headers, body
+        finally:
+            conn.close()
+
+    def post(self, path, payload, user="student-a"):
+        status, _, response = self.request("POST", path, payload, user)
+        return status, response
+
+    def get(self, path, user="student-a"):
+        status, _, response = self.request("GET", path, user=user)
+        return status, response
+
+    def make_ticket(self, request_id, **fields):
+        return self.post("/api/tickets", {"location": "图书馆东门", "category": "门锁",
+                                          "description": "门锁无法关闭", "request_id": request_id, **fields})
+
+    def test_legacy_history_and_student_ticket_scope(self):
+        legacy = "/api/tickets/BX20260101-0001"
+        self.assertEqual(self.get(legacy, "admin")[1]["description"], "旧记录")
+        self.assertEqual(self.get(legacy, "student-a")[0], 404)
+        status, body = self.make_ticket("student-scope", contact="本人的联系信息")
+        self.assertEqual(status, 200)
+        ticket_id = body["ticket"]["ticket_id"]
+        path = f"/api/tickets/{ticket_id}"
+        self.assertEqual(self.get(path, "student-a")[0], 200)
+        self.assertEqual(self.get(path, "student-b")[0], 404)
+        self.assertEqual(self.get(path, "admin")[0], 200)
+        other_ids = {item["ticket_id"] for item in self.get("/api/tickets", "student-b")[1]["tickets"]}
+        self.assertNotIn(ticket_id, other_ids)
+        for uid, found in (("student-a", True), ("student-b", False)):
+            _, response = self.post("/api/chat", {"question": f"查一下工单 {ticket_id}"}, uid)
+            self.assertEqual(bool(response["ticket"]), found)
+        self.assertEqual(self.get("/api/traces", "student-b")[0], 403)
+        self.assertEqual(self.get("/api/decisions", "student-b")[0], 403)
+
+    def test_text_repair_from_chat_is_owned(self):
+        _, response = self.post("/api/chat", {"question": "3号宿舍楼502门锁坏了，帮我报修。"})
+        ticket = response["ticket"]
+        self.assertEqual(ticket["source"], "text")
+        self.assertEqual(self.get(f"/api/tickets/{ticket['ticket_id']}", "student-b")[0], 404)
+
+    def test_concurrent_creation_and_state_changes(self):
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            responses = list(pool.map(self.make_ticket, ["same-form"] * 3))
+        self.assertEqual({status for status, _ in responses}, {200})
+        ids = {r["ticket"]["ticket_id"] for _, r in responses}
+        self.assertEqual(len(ids), 1)
+        path = "/api/tickets/" + ids.pop()
+        self.assertEqual(self.post(path + "/status", {"status": "派单中"})[0], 403)
+        self.assertEqual(self.post(path + "/status", {"status": "已完工"}, "admin")[0], 409)
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            results = list(pool.map(lambda _: self.post(path + "/status", {"status": "派单中"}, "admin"),
+                                    range(3)))
+        self.assertEqual({status for status, _ in results}, {200})
+        self.assertEqual(self.post(path + "/status", {"status": "已完工"}, "admin")[0], 200)
+        self.assertEqual(self.post(path + "/status", {"status": "已取消"}, "admin")[0], 409)
+        self.assertEqual([event["new_status"] for event in self.get(path)[1]["events"]],
+                         ["已受理", "派单中", "已完工"])
+
+    def test_photo_auto_ticket_reuses_analysis_and_attachment(self):
+        with patch("vision_plugin.analyze_fault_image", return_value=VISION) as analyze:
+            status, uploaded = self.post("/api/upload", {"filename": "example.png", "data_b64": PHOTO})
+            self.assertEqual(status, 200, uploaded)
+            data = {"question": "请帮忙处理漏水", "description": "水管漏水", "location": "行政楼西门",
+                    "upload_id": uploaded["upload_id"]}
+            _, chat = self.post("/api/chat", data)
+            self.assertEqual(analyze.call_count, 1)
+        ticket = chat["ticket"]
+        self.assertEqual(ticket["source"], "photo")
+        self.assertEqual(ticket["location"], "行政楼西门")
+        self.assertEqual(ticket["urgency"], "紧急")
+        self.assertEqual(ticket["vision"], VISION)
+        self.assertEqual(self.get(uploaded["image_url"])[1], base64.b64decode(PHOTO))
+        self.assertEqual(self.get(uploaded["image_url"], "student-b")[0], 404)
+        self.assertEqual(self.post("/api/chat", data, "student-b")[0], 404)
+        _, manual = self.make_ticket("manual-retry", upload_id=uploaded["upload_id"])
+        self.assertEqual(ticket["ticket_id"], manual["ticket"]["ticket_id"])
+
+    def test_low_confidence_photo_requires_confirmation(self):
+        vision = {**VISION, "confidence": 0.3, "need_confirm": True}
+        with patch("vision_plugin.analyze_fault_image", return_value=vision):
+            _, upload = self.post("/api/upload", {"filename": "example.png", "data_b64": PHOTO})
+        _, chat = self.post("/api/chat", {"question": "水管漏水，需要修理", "location": "北门值班室",
+                                          "upload_id": upload["upload_id"]})
+        self.assertFalse(chat["ticket"])
+        _, confirmed = self.make_ticket("confirmation", upload_id=upload["upload_id"])
+        self.assertEqual(confirmed["ticket"]["source"], "photo")
+        self.assertEqual(confirmed["ticket"]["vision"], vision)
+
+    def test_invalid_input(self):
+        self.assertEqual(self.post("/api/chat", b"[]")[0], 400)
+        self.assertEqual(self.post("/api/chat", {"question": "你好", "image_path": "private.png"})[0], 404)
+        self.assertEqual(self.post("/api/upload", {"data_b64": "not base64"})[0], 400)
+        self.assertEqual(self.post("/api/upload", {"data_b64": "PHN2Zz4="})[0], 415)
+        self.assertEqual(self.post("/api/decision", {"profile": {"grade": True}})[0], 400)
+        self.assertEqual(self.get("/api/tickets?limit=-1")[0], 400)
+
+    def test_static_assets_keep_compression_and_cache_validation(self):
+        status, headers, body = self.request("GET", "/assets/app.js", headers={"Accept-Encoding": "gzip"})
+        self.assertEqual(status, 200)
+        self.assertEqual(headers["Content-Encoding"], "gzip")
+        self.assertIn(b"renderShell", gzip.decompress(body))
+        status, _, body = self.request("GET", "/assets/app.js", headers={"If-None-Match": headers["ETag"]})
+        self.assertEqual(status, 304)
+        self.assertFalse(body)
+
+    def test_security_headers(self):
+        for path in ("/login.html", "/api/health"):
+            status, headers, _ = self.request("GET", path)
+            self.assertEqual(status, 200)
+            self.assertEqual(headers.get("X-Content-Type-Options"), "nosniff")
+            self.assertEqual(headers.get("X-Frame-Options"), "SAMEORIGIN")
+            self.assertIn("frame-ancestors 'self'", headers.get("Content-Security-Policy", ""))
+
+    def test_decision_evidence_and_eval_without_business_writes(self):
+        status, result = self.post("/api/decision", {"profile": {"grade": 2}})
+        self.assertEqual(status, 200)
+        self.assertTrue(any(row["missing"] and row["source"] for row in result["details"]["need_info"]))
+        before = db.counts()
+        status, result = self.post("/api/eval", {"limit": 25}, "admin")
+        self.assertEqual(status, 200)
+        self.assertEqual(result["用例数"], 25)
+        after = db.counts()
+        self.assertEqual(after["tickets"], before["tickets"])
+        self.assertEqual(after["traces"], before["traces"])
+
+
+if __name__ == "__main__":
+    unittest.main()

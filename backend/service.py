@@ -1,0 +1,907 @@
+# -*- coding: utf-8 -*-
+"""
+service.py —— 真实后端 HTTP 服务（标准库实现，零依赖）
+================================================================
+【这个服务和 server.py 有什么区别】
+  server.py   —— 演示服务：给网页提供 /api/chat，数据写文件，只为"把流程演示出来"。
+  service.py  —— 真后端：一套 REST 接口 + 数据库，别的程序（网页、小程序、队友的项目、
+                  AgentArts 的插件）都能调，服务重启后数据还在。
+
+【接口清单】（全部返回 JSON，UTF-8）
+  健康与统计
+    GET  /api/health                       服务与数据库状态
+    GET  /api/stats                        各表行数 + 数据概览
+  知识库
+    GET  /api/kb/docs                      文档清单
+    GET  /api/kb/search?q=空调&category=后勤  检索（BM25，与演示版同一套算法）
+  政策
+    GET  /api/policies                     政策清单（含条件/材料/出处）
+    POST /api/decision  {"profile":{...}}   资格判定（规则引擎，结论带出处，画像脱敏留痕）
+  工单
+    POST /api/tickets                      建单
+    GET  /api/tickets?status=&limit=       工单列表
+    GET  /api/tickets/<工单号>              工单详情（含状态流转）
+    POST /api/tickets/<工单号>/status       改状态（已受理→派单中→已完工）
+  智能体与观测
+    POST /api/chat  {"question","image_path","profile"}  走完整智能体，trace 落库
+    GET  /api/traces?limit=                最近调用链
+    GET  /api/metrics                      指标（从库里算，重启不丢）
+  评估
+    POST /api/eval  {"limit": 25}          跑评测集并保存结果
+    GET  /api/eval/runs                    历史评估记录
+  照片
+    POST /api/upload {"filename","data_b64"} 存照片 + 记录元数据（对应 OBS）
+    GET  /uploads/<文件名>                    回看已上传的照片
+  前端界面（backend/ui/，整个系统的界面，挂在根路径下）
+    GET  /                                 系统界面首页（总览）
+    GET  /chat.html /repair.html …         界面各页：问答/报修/工单/判定/知识库/观测
+    GET  /assets/base.css /assets/app.js   样式与公共脚本
+    GET  /status                           朴素状态页（运维看一眼各表行数用）
+
+【为什么用标准库而不是 FastAPI】
+  1) 服务器上不用 pip install：Debian/Ubuntu 自带 python3 就能起服务（我们已经实测）。
+  2) 演示环境/答辩现场网络不可靠时，能不能跑起来比"框架先不先进"重要得多。
+  3) 需要换 FastAPI 时，只要把这里的路由搬过去即可，业务代码（store.py）一行不用改。
+================================================================
+"""
+
+import base64
+import binascii
+import gzip
+import hashlib
+import json
+import os
+import re
+import threading
+import uuid
+from datetime import datetime
+from html import escape
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, unquote, quote
+
+from config import BACKEND_HOST, BACKEND_PORT, STORAGE_BACKEND, UPLOAD_DIR, DB_FILE
+from backend import auth, db, store
+
+# 主控智能体（进程内单例：构建一次，之后复用；构建时会加载知识库/工具）
+_ROUTER = None
+_router_lock = threading.Lock()
+MAX_PHOTO_BYTES = 8 * 1024 * 1024
+MAX_API_BYTES = 64 * 1024
+
+
+class RequestError(ValueError):
+    def __init__(self, message: str, status: int = 400):
+        super().__init__(message)
+        self.status = status
+
+
+def read_text(data, key, limit, *, required=False, default=""):
+    value = data.get(key, default)
+    if not isinstance(value, str):
+        raise RequestError(f"{key} 必须是文本")
+    value = value.strip()
+    if required and not value:
+        raise RequestError(f"请填写 {key}")
+    if len(value) > limit:
+        raise RequestError(f"{key} 最多 {limit} 个字符")
+    return value
+
+
+def read_int(value, key, minimum, maximum):
+    if isinstance(value, bool) or not isinstance(value, (str, int)):
+        raise RequestError(f"{key} 必须是整数")
+    try:
+        n = int(value)
+    except ValueError:
+        raise RequestError(f"{key} 必须是整数") from None
+    if not minimum <= n <= maximum:
+        raise RequestError(f"{key} 需在 {minimum} 到 {maximum} 之间")
+    return n
+
+
+def read_profile(body):
+    from decision import PROFILE_FIELDS
+
+    profile = body.get("profile")
+    if profile is None:
+        return {}
+    if not isinstance(profile, dict):
+        raise RequestError("profile 应为字段与数值组成的对象")
+    fields = {field["key"]: field for field in PROFILE_FIELDS}
+    for key, value in profile.items():
+        field = fields.get(key)
+        if not field:
+            raise RequestError(f"未知画像字段 {key}")
+        kind = field["type"]
+        valid = {
+            "int": type(value) is int,
+            "float": type(value) in (int, float) and abs(value) <= 1_000_000,
+            "bool": type(value) is bool,
+            "str": isinstance(value, str) and len(value) <= 30,
+        }[kind]
+        if not valid:
+            raise RequestError(f"「{field['label']}」的格式不正确")
+        bounds = {"grade": (1, 4), "avg_score": (0, 100), "gpa_rank_pct": (0, 100),
+                  "gpa": (0, 10), "failed_courses": (0, 200)}.get(key)
+        if bounds and not bounds[0] <= value <= bounds[1]:
+            raise RequestError(f"「{field['label']}」需在 {bounds[0]} 到 {bounds[1]} 之间")
+    return profile
+
+
+def ticket_scope(user: dict):
+    return None if auth.can(user, "ops.view") else user["user_id"]
+
+
+def ticket_response(ticket: dict) -> dict:
+    result = {k: v for k, v in ticket.items() if k != "owner_id"}
+    if result.get("image_path"):
+        result["image_path"] = upload_filename(result["image_path"])
+    if result.get("status") in store.TICKET_TRANSITIONS:
+        result["next_statuses"] = store.TICKET_TRANSITIONS[result["status"]]
+    return result
+
+
+def upload_filename(path: str) -> str:
+    return path.replace("\\", "/").rsplit("/", 1)[-1]
+
+
+def resolve_upload(body, user):
+    owner_id = user["user_id"]
+    if "upload_id" in body and body["upload_id"] is not None:
+        upload_id = read_int(body["upload_id"], "upload_id", 1, 2**63 - 1)
+        upload = store.get_upload(upload_id=upload_id, owner_id=owner_id)
+    else:
+        path = read_text(body, "image_path", 512)
+        if not path:
+            return None
+        upload = store.get_upload(stored_path=os.path.join(os.path.abspath(UPLOAD_DIR),
+                                                            upload_filename(path)), owner_id=owner_id)
+    if not upload:
+        raise RequestError("找不到本账号上传的照片，请重新上传", 404)
+    path = os.path.realpath(upload["stored_path"])
+    if os.path.dirname(path) != os.path.realpath(UPLOAD_DIR) or not os.path.isfile(path):
+        raise RequestError("照片文件已失效，请重新上传", 404)
+    return upload
+
+
+def get_router():
+    """懒加载主控智能体。第一次请求时构建（避免服务启动就吃满 CPU）。"""
+    global _ROUTER
+    if _ROUTER is None:
+        with _router_lock:
+            if _ROUTER is None:
+                from agents import build_router
+                _ROUTER = build_router()
+    return _ROUTER
+
+
+# ======================================================================
+# 一、业务处理函数（每个接口一个函数，方便单独测试）
+# ======================================================================
+def api_health(logged_in: bool = False, admin: bool = False) -> dict:
+    """
+    健康检查。未登录时只回"活着"，登录后才回数据库路径等细节 ——
+    服务状态对运维有用，但没必要把内部路径告诉任何一个能连上的人。
+    """
+    base = {
+        "status": "ok",
+        "服务": "校园办事通 · 真实数据后端",
+        "时间": store.now(),
+        "登录": bool(logged_in),
+    }
+    if not logged_in:
+        return base
+    # 登录后连"能看"这一层的身份也一并报出来：接的是哪个模型、密钥存在哪。
+    # 只回打码预览（如 oc_sk…1-），明文永远不出保险箱。
+    try:
+        import keybox
+        from vision_plugin import vision_backend_desc
+        base["视觉模型"] = vision_backend_desc()
+        if admin:
+            base["凭据保险箱"] = keybox.status_text()
+    except Exception:
+        base["视觉模型"] = "暂不可用"
+    base.update({
+        "存储后端": STORAGE_BACKEND,
+        "数据库存在": os.path.exists(DB_FILE),
+    })
+    if admin:
+        base["数据库"] = DB_FILE
+    return base
+
+
+def api_stats(owner_id: str = None) -> dict:
+    """数据概览：状态页顶部那一排统计就是它。"""
+    kb = store.kb_overview()
+    stats = {
+        "各表行数": db.counts() if owner_id is None else {
+            "kb_chunks": kb["片段数"], "policies": len(store.list_policies())},
+        "知识库": kb,
+        "工单": store.ticket_stats(owner_id),
+        "指标": store.metrics(),
+        "存储后端": STORAGE_BACKEND,
+    }
+    if owner_id is None:
+        stats["数据库大小(KB)"] = round(db.db_size_bytes() / 1024, 1)
+    return stats
+
+
+def api_kb_search(query: str, category: str = None, top_k: int = None) -> dict:
+    return store.search(query, category=category, top_k=top_k)
+
+
+def api_decision(body: dict) -> dict:
+    """
+    资格判定：用库里的政策规则跑一遍，并把结果留痕（画像掩码后入库）。
+    这里刻意不走大模型——"能算"这层的结论必须可复现：
+    同样的输入永远给同样的判定，这是评估器能把它测住的前提。
+    """
+    from policy_rules import decision_details, evaluate_all, render_advice
+    profile = read_profile(body)
+    question = read_text(body, "question", 1200)
+    if not profile and not question:
+        raise RequestError("请填写至少一个条件，或描述你的情况")
+    question = question or "我这种情况能申请哪些资助？"
+
+    # 只填了年级这类少量信息时，先把自然语言里的线索也抽一遍（两条腿走路）
+    from decision import extract_profile
+    merged = dict(extract_profile(question) or {})
+    merged.update(profile)          # 表单值优先于文字抽取，用户明确填的更可信
+
+    result = evaluate_all(merged, keyword=read_text(body, "keyword", 100))
+    answer = render_advice(result, merged)
+    rid = store.save_decision(merged, result, len(answer))
+    return {
+        "decision_id": rid,
+        "profile_used": {k: ("*" if isinstance(v, (int, float)) and not isinstance(v, bool) else v)
+                         for k, v in merged.items()},   # 回显也做掩码
+        "eligible": [i["policy"]["name"] for i in result["eligible"]],
+        "blocked": [i["policy"]["name"] for i in result["blocked"]],
+        "need_info": [i["policy"]["name"] for i in result["need_info"]],
+        "conflicts": result["conflicts"],
+        "timeline": result["timeline"],
+        "sources": sorted({i["policy"]["source"] for status in ("eligible", "blocked", "need_info")
+                           for i in result[status] if i["policy"].get("source")}),
+        "details": decision_details(result),
+        "answer": answer,
+        "留痕": "已写入 decisions 表（画像数值已掩码，问题原文不落库）",
+    }
+
+
+def api_create_ticket(body: dict, user: dict) -> dict:
+    fields = {key: read_text(body, key, limit, required=True)
+              for key, limit in (("location", 120), ("category", 30), ("description", 1500))}
+    upload = resolve_upload(body, user)
+    vision = (upload["vision"] or {}) if upload else {}
+    request_id = read_text(body, "request_id", 80)
+    urgency = vision.get("urgency") or read_text(body, "urgency", 10, default="一般")
+    if urgency not in {"一般", "紧急"}:
+        raise RequestError("紧急度应为「一般」或「紧急」")
+    rec = store.create_ticket(
+        **fields, contact=read_text(body, "contact", 100), urgency=urgency,
+        source="photo" if upload else "text", image_path=upload["stored_path"] if upload else "",
+        vision=vision, owner_id=user["user_id"],
+        request_id=f"photo:{upload['id']}" if upload else (f"form:{request_id}" if request_id else None))
+    return {"ok": True, "ticket": ticket_response(rec)}
+
+
+def api_chat(body: dict, user: dict = None) -> dict:
+    """
+    完整智能体链路：意图识别 → 安全审核 → （图像理解 / 知识库 / 规则推理）→ 插件 → 回答。
+    同时做两件"真后端"该做的事：
+      1) trace 落库（观测指标重启不丢）
+      2) 如果这次是决策类请求，把画像掩码后留痕（合规）
+    """
+    question = read_text(body, "question", 4000)
+    upload = resolve_upload(body, user) if user else None
+    image_path = upload["stored_path"] if upload else ""
+    profile = read_profile(body)
+    if not question and image_path:
+        question = "宿舍设施坏了，帮我看看"
+    if not question:
+        return {"error": "question 不能为空"}
+
+    repair = {"owner_id": user["user_id"] if user else None,
+              "lookup_owner": ticket_scope(user) if user else None,
+              "location": read_text(body, "location", 120),
+              "description": read_text(body, "description", 1500),
+              "vision": upload["vision"] if upload else None,
+              "request_id": f"photo:{upload['id']}" if upload else None}
+    resp = get_router().answer(question, contact=read_text(body, "contact", 100),
+                               image_path=image_path, profile=profile, repair=repair)
+
+    # 观测落库（服务重启后 /api/metrics 仍然算得出来）
+    tr = resp.pop("trace_record", None)
+    if tr:
+        store.save_trace(tr)
+    # 决策类请求留痕（画像脱敏，与 policy_rules 的判定结果一致）
+    if resp.get("decision"):
+        d = resp["decision"]
+        details = d.get("details") or {}
+        store.save_decision(
+            profile,
+            {**{status: [{"policy": item} for item in details.get(status, [])]
+                 for status in ("eligible", "blocked", "need_info")},
+             "conflicts": d.get("conflicts", [])},
+            len(resp.get("answer") or ""))
+    if resp.get("ticket"):
+        resp["ticket"] = ticket_response(resp["ticket"])
+    for key in ("tool_outputs", "trace_question"):
+        resp.pop(key, None)
+    return resp
+
+
+def api_eval(body: dict) -> dict:
+    """
+    跑评估：从数据库读评测集 → 逐条执行 → 结果入库。
+    为什么要入库：评估结果要能对比（这次改完通过率是涨了还是掉了），
+    只打印在终端里的评估报告过两天就找不到了。
+    """
+    from evaluation import EvalCase, EVALUATORS
+    cases_raw = db.query("SELECT payload_json FROM eval_cases ORDER BY case_id")
+    if not cases_raw:
+        return {"error": "评测集为空，请先执行 python -m backend.cli seed"}
+    limit = read_int(body.get("limit", len(cases_raw)), "limit", 1, 1000)
+    cases = [EvalCase(**json.loads(r["payload_json"])) for r in cases_raw[:limit]]
+
+    router = get_router()
+    results, by_cat, by_evaluator = [], {}, {}
+    for case in cases:
+        resp = router.answer(case.question, image_path=case.image_path or "", profile=case.profile,
+                             repair={"simulate": True})
+        row = {"id": case.id, "category": case.category, "question": case.question,
+               "branch": resp.get("branch"), "agent": resp.get("agent"), "evaluators": {}}
+        all_ok = True
+        for name, fn in EVALUATORS:
+            try:
+                ok, detail = fn(case, resp)
+            except Exception as e:                      # 评估器自身异常也算不通过（避免静默漏测）
+                ok, detail = False, f"评估器异常：{e}"
+            row["evaluators"][name] = {"通过": bool(ok), "说明": detail}
+            by_evaluator.setdefault(name, [0, 0])
+            by_evaluator[name][0] += 1
+            by_evaluator[name][1] += 1 if ok else 0
+            all_ok = all_ok and bool(ok)
+        row["passed"] = all_ok
+        by_cat.setdefault(case.category, [0, 0])
+        by_cat[case.category][0] += 1
+        by_cat[case.category][1] += 1 if all_ok else 0
+        results.append(row)
+
+    passed = sum(1 for r in results if r["passed"])
+    report = {
+        "运行时间": store.now(),
+        "用例数": len(results), "通过数": passed,
+        "总体通过率": round(100.0 * passed / len(results), 1) if results else 0.0,
+        "按类别通过率": {k: round(100.0 * v[1] / v[0], 1) for k, v in by_cat.items()},
+        "评估器通过率": {k: round(100.0 * v[1] / v[0], 1) for k, v in by_evaluator.items()},
+        "明细": results,
+    }
+    run_id = store.save_eval_run(report)
+    report["run_id"] = run_id
+    return report
+
+
+def api_upload(body: dict, user: dict) -> dict:
+    """校验照片并保存一次识别结果，供后续受理复用。"""
+    max_base64 = ((MAX_PHOTO_BYTES + 2) // 3) * 4
+    encoded = read_text(body, "data_b64", max_base64, required=True)
+    name = upload_filename(read_text(body, "filename", 200, default="photo.jpg"))
+    hint = read_text(body, "hint_text", 4000)
+    try:
+        data = base64.b64decode(encoded, validate=True)
+    except (ValueError, binascii.Error):
+        raise RequestError("照片编码无效，请重新选择文件") from None
+    if len(data) > MAX_PHOTO_BYTES:
+        raise RequestError("照片应小于或等于 8 MB", 413)
+    if data.startswith(b"\x89PNG\r\n\x1a\n") and data[12:16] == b"IHDR" and len(data) >= 45:
+        ext = ".png"
+    elif data.startswith(b"\xff\xd8\xff") and data.endswith(b"\xff\xd9") and len(data) >= 20:
+        ext = ".jpg"
+    elif len(data) >= 20 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        ext = ".webp"
+    else:
+        raise RequestError("请选择有效的 JPG、PNG 或 WebP 照片", 415)
+    os.makedirs(UPLOAD_DIR, exist_ok=True)
+    filename = uuid.uuid4().hex + ext
+    path = os.path.join(os.path.abspath(UPLOAD_DIR), filename)
+    from vision_plugin import analyze_fault_image
+    file = open(path, "xb")
+    try:
+        with file as f:
+            f.write(data)
+        vision = analyze_fault_image(path, f"{hint} {name}")
+        upload_id = store.record_upload(name, path, len(data), hashlib.sha256(data).hexdigest(),
+                                        owner_id=user["user_id"], vision=vision)
+    except Exception:
+        os.unlink(path)
+        raise
+    return {"ok": True, "upload_id": upload_id, "image_path": filename,
+            "image_url": "/uploads/" + filename, "bytes": len(data), "vision": vision}
+
+
+# ======================================================================
+# 一点五、前端界面（backend/ui/）——整个系统的界面，静态文件直接由本服务发出去
+# ======================================================================
+# 为什么界面文件不内嵌成 Python 字符串：
+#   1) 改界面只改 .html/.css/.js，不用碰后端代码，也不容易把引号转义搞坏；
+#   2) 前端能独立被审阅（评委/队友可以直接打开文件看，而不是从代码里抠 HTML）。
+UI_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui")
+
+# 不需要登录就能访问的读接口（健康检查 + 当前身份查询）
+# 其余接口一律要求登录：数据是学校的，不该挂在内网就谁都能看。
+PUBLIC_GET_API = ("/api/health", "/api/me")
+ADMIN_GET_API = {"/api/login_events", "/api/users", "/api/sessions",
+                 "/api/traces", "/api/eval/runs", "/api/decisions", "/api/uploads"}
+
+# 只发这些后缀，别的（.py/.sql/.db）一律 404 —— 静态文件服务最常见的漏洞就是路径穿越
+_MIME = {
+    ".html": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".js": "application/javascript; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+    ".bmp": "image/bmp",
+    ".ico": "image/x-icon",
+}
+
+_TEXTUAL_EXT = {".html", ".css", ".js", ".json", ".svg"}
+_STATIC_CACHE_MAX = 64
+_static_cache = {}
+
+
+class StaticFile:
+    def __init__(self, body, mime, info, textual):
+        self.body = body
+        self.mime = mime
+        self.mtime = info.st_mtime
+        self.etag = f'W/"{info.st_mtime_ns:x}-{info.st_size:x}"'
+        self.textual = textual
+        self.compressed = None
+
+    def gzipped(self):
+        if self.compressed is None:
+            self.compressed = gzip.compress(self.body, compresslevel=6, mtime=0)
+        return self.compressed
+
+
+def read_static(base: str, rel: str):
+    """
+    安全地读一个静态文件。返回 StaticFile 或 None（不存在/不允许）。
+    安全两点：① 解析后的绝对路径必须在 base 目录内（挡 ../../etc/passwd）；
+             ② 后缀必须在白名单里（挡 /ui/db.py 这类源码泄露）。
+    """
+    base_abs = os.path.realpath(base)
+    full = os.path.realpath(os.path.join(base_abs, rel.lstrip("/\\")))
+    if not full.startswith(base_abs + os.sep):
+        return None
+    ext = os.path.splitext(full)[1].lower()
+    if ext not in _MIME or not os.path.isfile(full):
+        return None
+    try:
+        info = os.stat(full)
+    except OSError:
+        return None
+    key = (full, info.st_mtime_ns, info.st_size)
+    got = _static_cache.get(key)
+    if got is None:
+        try:
+            with open(full, "rb") as f:
+                got = StaticFile(f.read(), _MIME[ext], info, ext in _TEXTUAL_EXT)
+        except OSError:
+            return None
+        if base == UI_DIR:
+            if len(_static_cache) >= _STATIC_CACHE_MAX:
+                _static_cache.clear()
+            _static_cache[key] = got
+    return got
+
+
+def ui_available() -> bool:
+    """界面文件在不在（预检用：缺失时给一句人话，而不是 404 让人猜）。"""
+    return os.path.isfile(os.path.join(UI_DIR, "index.html"))
+
+
+# ======================================================================
+# 二、状态页（朴素浅色 + 真表格；故意不做花哨样式）
+# ======================================================================
+def render_status_page() -> str:
+    stats = api_stats()
+    counts = stats["各表行数"]
+    kb = stats["知识库"]
+    tk = stats["工单"]
+    mt = stats["指标"]
+
+    def cells(*values):
+        return "<tr>" + "".join(f"<td>{escape(str(value))}</td>" for value in values) + "</tr>"
+
+    def table(d: dict) -> str:
+        rows = "".join(cells(k, v) for k, v in d.items())
+        return f"<table class='kv'>{rows}</table>"
+
+    tickets = store.list_tickets(limit=10)
+    trows = "".join(
+        cells(t["ticket_id"], t["location"], t["category"], t["urgency"], t["status"], t["created_at"])
+        for t in tickets) or "<tr><td colspan='6'>暂无工单</td></tr>"
+
+    traces = store.list_traces(limit=8)
+    lrows = "".join(
+        cells(t["trace_id"], t["agent"], t["branch"], t["total_ms"],
+              "是" if t["question_masked"] else "否")
+        for t in traces) or "<tr><td colspan='5'>暂无调用记录</td></tr>"
+
+    decisions = store.list_decisions(limit=5)
+    drows = "".join(
+        cells(d["created_at"], "、".join(d.get("eligible") or []) or "—",
+              json.dumps(d.get("profile_masked") or {}, ensure_ascii=False))
+        for d in decisions) or "<tr><td colspan='3'>暂无决策记录</td></tr>"
+
+    return f"""<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<title>校园办事通 · 数据后端</title>
+<style>
+ body {{ font-family: "Microsoft YaHei", system-ui, sans-serif; margin: 0; padding: 16px;
+        background: #f4f4f2; color: #222; font-size: 14px; }}
+ h1 {{ font-size: 17px; margin: 0 0 4px; }}
+ .sub {{ color: #666; font-size: 12px; margin-bottom: 14px; }}
+ .grid {{ display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start; }}
+ .panel {{ background: #fff; border: 1px solid #ddd; padding: 10px 12px; min-width: 280px; }}
+ .panel h2 {{ font-size: 13px; margin: 0 0 8px; font-weight: 600; }}
+ table.kv, table.data {{ border-collapse: collapse; width: 100%; font-size: 12px; }}
+ table.kv td {{ border-bottom: 1px solid #eee; padding: 3px 2px; }}
+ table.kv td:first-child {{ color: #666; width: 55%; }}
+ table.data th, table.data td {{ border: 1px solid #ddd; padding: 4px 6px; text-align: left; }}
+ table.data th {{ background: #f7f7f5; font-weight: 600; }}
+ code {{ background: #f0f0ee; padding: 1px 4px; }}
+</style></head><body>
+<h1>校园办事通 · 真实数据后端</h1>
+<div class="sub">存储：<code>{escape(stats['存储后端'])}</code>　数据库：<code>{escape(DB_FILE)}</code>
+　大小 {stats['数据库大小(KB)']} KB　时间 {store.now()}</div>
+<div class="grid">
+  <div class="panel"><h2>各表行数</h2>{table(counts)}</div>
+  <div class="panel"><h2>知识库</h2>{table(kb)}</div>
+  <div class="panel"><h2>工单统计</h2>{table(tk)}</div>
+  <div class="panel"><h2>运行指标（来自 traces 表）</h2>{table(mt)}</div>
+</div>
+<div class="panel" style="margin-top:14px"><h2>最近工单</h2>
+<table class="data"><tr><th>工单号</th><th>地点</th><th>类型</th><th>紧急度</th><th>状态</th><th>创建时间</th></tr>
+{trows}</table></div>
+<div class="panel" style="margin-top:14px"><h2>最近调用（Trace）</h2>
+<table class="data"><tr><th>Trace</th><th>处理者</th><th>分支</th><th>耗时(ms)</th><th>问题已脱敏</th></tr>
+{lrows}</table></div>
+<div class="panel" style="margin-top:14px"><h2>最近决策（画像已掩码）</h2>
+<table class="data"><tr><th>时间</th><th>判定符合</th><th>入库画像</th></tr>
+{drows}</table></div>
+</body></html>"""
+
+
+# ======================================================================
+# 三、HTTP 路由
+# ======================================================================
+class Handler(BaseHTTPRequestHandler):
+    server_version = "CampusAgentBackend/1.1"
+
+    def finish(self):
+        try:
+            super().finish()
+        finally:
+            db.close_connection()
+
+    # ---------- 基础工具 ----------
+    def _send(self, code: int, body: bytes, ctype: str = "application/json; charset=utf-8",
+              extra=None):
+        """统一出口。extra 用来补额外响应头（例如登录成功时下发 Cookie）。"""
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        if code != 304:
+            self.send_header("Content-Length", str(len(body)))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "same-origin")
+        # 防点击劫持：本系统不允许被任何第三方页面用 iframe 套壳（登录页也不行）
+        self.send_header("X-Frame-Options", "SAMEORIGIN")
+        self.send_header("Content-Security-Policy", "frame-ancestors 'self'; base-uri 'self'; form-action 'self'")
+        self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+        headers = list(extra or [])
+        if not any(k.lower() == "cache-control" for k, _ in headers):
+            headers.append(("Cache-Control", "no-store"))
+        for k, v in headers:
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _send_static(self, file: StaticFile, cache="private, no-cache"):
+        headers = [("Cache-Control", cache)]
+        body = file.body
+        if cache != "no-store":
+            headers.extend([("ETag", file.etag), ("Last-Modified", self.date_time_string(file.mtime))])
+        if file.textual and len(body) >= 1024:
+            headers.append(("Vary", "Accept-Encoding"))
+            if any(c.strip().lower() == "gzip" for c in self.headers.get("Accept-Encoding", "").split(",")):
+                body = file.gzipped()
+                headers.append(("Content-Encoding", "gzip"))
+        if cache != "no-store" and self.headers.get("If-None-Match") == file.etag:
+            return self._send(304, b"", file.mime,
+                              extra=[item for item in headers if item[0] != "Content-Encoding"])
+        return self._send(200, body, file.mime, extra=headers)
+
+    def _json(self, obj, code: int = 200, extra=None):
+        self._send(code, json.dumps(obj, ensure_ascii=False, default=str).encode("utf-8"),
+                   "application/json; charset=utf-8", extra=extra)
+
+    def _redirect(self, to: str):
+        """302 跳转（未登录跳登录页、带 /ui/ 前缀的旧地址转新地址都用它）。"""
+        self.send_response(302)
+        self.send_header("Location", to)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    # ---------- 身份 ----------
+    def _user(self):
+        """当前登录用户：从 Cookie 里的会话令牌解析；未登录/已过期返回 None。"""
+        return auth.current_user(auth.cookie_token(self.headers.get("Cookie", "")))
+
+    def _client_ip(self) -> str:
+        return self.client_address[0] if self.client_address else ""
+
+    def _session_cookie(self, token: str, max_age: int = auth.SESSION_DAYS * 86400):
+        secure = "; Secure" if os.environ.get("CAMPUS_SECURE_COOKIE") == "1" else ""
+        return [("Set-Cookie",
+                 f"{auth.COOKIE_NAME}={token}; Path=/; HttpOnly; SameSite=Lax; "
+                 f"Max-Age={max_age}{secure}")]
+
+    def _read_body(self, path) -> dict:
+        cap = MAX_API_BYTES
+        if path == "/api/upload":
+            cap += ((MAX_PHOTO_BYTES + 2) // 3) * 4
+        n = read_int(self.headers.get("Content-Length") or 0, "Content-Length", 0, 2**63 - 1)
+        if n > cap:
+            raise RequestError("请求体过大", 413)
+        if not n:
+            return {}
+        if self.headers.get_content_type() != "application/json":
+            raise RequestError("请求体须使用 application/json", 415)
+        try:
+            body = json.loads(self.rfile.read(n).decode("utf-8"))
+        except (ValueError, RecursionError):
+            raise RequestError("请求体不是有效的 JSON") from None
+        if not isinstance(body, dict):
+            raise RequestError("请求体须为 JSON 对象")
+        return body
+
+    def _failure(self, exc):
+        if isinstance(exc, RequestError):
+            return self._json({"error": str(exc)}, exc.status)
+        self.log_error("处理请求失败: %s", exc)
+        return self._json({"error": "服务暂时无法处理请求，请稍后重试"}, 500)
+
+    def log_message(self, fmt, *args):
+        """打印访问日志（部署在服务器上时，journalctl 里能看到谁调了什么）。"""
+        print(f"[{datetime.now().strftime('%H:%M:%S')}] {self.address_string()} {fmt % args}",
+              flush=True)
+
+    # ---------- 路由 ----------
+    def do_OPTIONS(self):
+        self._send(204, b"")
+
+    def do_GET(self):
+        path, _, qs = self.path.partition("?")
+        try:
+            params = {k: values[-1] for k, values in parse_qs(qs, max_num_fields=32).items()}
+            def limit(default, maximum=100):
+                return read_int(params.get("limit", default), "limit", 1, maximum)
+
+            # ---------- 登录页：未登录时唯一能打开的页面 ----------
+            if path in ("/login.html", "/login"):
+                if self._user():
+                    return self._redirect("/")          # 已登录就别再看登录页
+                got = read_static(UI_DIR, "login.html")
+                if not got:
+                    return self._send(500, b"login.html missing", "text/plain; charset=utf-8")
+                return self._send_static(got, "no-store")
+            if path in ("/ui", "/ui/") or path.startswith("/ui/"):
+                # 兼容带 /ui/ 前缀的写法：重定向到根路径下的同名页面
+                return self._redirect("/" + path[4:].lstrip("/"))
+
+            user = self._user()          # 之后所有页面/接口都要用身份
+
+            # ---------- 前端界面（都要先登录）----------
+            # 界面文件挂在根路径下（/、/chat.html、/assets/base.css），
+            # 这样页面里的相对链接（assets/app.js、chat.html）就能直接对上，地址栏也好看。
+            if path == "/" or re.fullmatch(r"/[a-z]+\.html", path):
+                if not user:
+                    return self._redirect("/login.html?next=" + quote(self.path, safe="/"))
+                if auth.page_forbidden(user, path):
+                    # 学生打不开的页面：服务端直接跳走，而不是"打开后报错"
+                    return self._redirect("/?denied=" + quote(path))
+                name = "index.html" if path in ("/", "/index.html") else os.path.basename(path)
+                got = read_static(UI_DIR, name)
+                if not got:
+                    return self._send(404, b"page not found", "text/plain; charset=utf-8")
+                return self._send_static(got)
+            if path == "/status":
+                if not user:
+                    return self._redirect("/login.html?next=/status")
+                if not auth.can(user, "ops.view"):
+                    return self._redirect("/?denied=status")
+                return self._send(200, render_status_page().encode("utf-8"),
+                                  "text/html; charset=utf-8")
+            if path.startswith("/uploads/"):
+                # 照片里可能有宿舍内部画面/个人信息，未登录不给看
+                if not user:
+                    return self._send(403, b"login required", "text/plain; charset=utf-8")
+                name = unquote(path[len("/uploads/"):])
+                if name != upload_filename(name) or os.path.splitext(name)[1].lower() not in {
+                        ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}:
+                    return self._send(404, b"upload not found", "text/plain; charset=utf-8")
+                if not auth.can(user, "ops.view") and not store.get_upload(
+                        stored_path=os.path.join(os.path.abspath(UPLOAD_DIR), name), owner_id=user["user_id"]):
+                    return self._send(404, b"upload not found", "text/plain; charset=utf-8")
+                got = read_static(UPLOAD_DIR, name)
+                if not got:
+                    return self._send(404, b"upload not found", "text/plain; charset=utf-8")
+                return self._send_static(got, "no-store")
+            if path.startswith("/assets/"):
+                # 样式与脚本里不含任何数据，公开即可（登录页自己也要用）
+                got = read_static(UI_DIR, path)
+                if got:
+                    return self._send_static(got, "public, no-cache")
+
+            # ---------- 接口 ----------
+            if path not in PUBLIC_GET_API and not user:
+                return self._json({"error": "未登录或登录已过期，请重新登录", "跳转": "/login.html"}, 401)
+            if path == "/api/health":
+                return self._json(api_health(logged_in=bool(user), admin=auth.can(user, "ops.view")))
+            if path == "/api/me":
+                # 界面骨架用它画顶栏：返回当前身份（未登录时 user 为 null，不报错）
+                return self._json({"user": user})
+            if path in ADMIN_GET_API and not auth.can(user, "ops.view"):
+                return self._json({"error": "需要管理员身份"}, 403)
+            if path == "/api/login_events":
+                return self._json({"events": store.list_login_events(limit(30))})
+            if path == "/api/users":
+                return self._json({"users": store.list_users()})
+            if path == "/api/sessions":
+                return self._json(store.count_sessions())
+            if path == "/api/stats":
+                return self._json(api_stats(ticket_scope(user)))
+            if path == "/api/kb/docs":
+                return self._json({"docs": store.list_docs()})
+            if path == "/api/kb/search":
+                q = read_text(params, "q", 4000, required=True)
+                return self._json(store.search(
+                    q, category=params.get("category") or None,
+                    top_k=read_int(params["k"], "k", 1, 20) if params.get("k") else None))
+            if path == "/api/policies":
+                return self._json({"policies": store.list_policies(),
+                                   "field_labels": store.load_policies_dict().get("field_labels", {})})
+            if path == "/api/tickets":
+                tickets = store.list_tickets(
+                    status=params.get("status") or None,
+                    category=params.get("category") or None,
+                    limit=limit(50, 200), owner_id=ticket_scope(user), source=params.get("source"))
+                return self._json({"tickets": [ticket_response(ticket) for ticket in tickets]})
+            m = re.fullmatch(r"/api/tickets/([\w\-]+)", path)
+            if m:
+                t = store.get_ticket(m.group(1).upper(), owner_id=ticket_scope(user))
+                return self._json(ticket_response(t) if t else {"error": "工单不存在"}, 200 if t else 404)
+            if path == "/api/traces":
+                return self._json({"traces": store.list_traces(limit(50))})
+            if path == "/api/metrics":
+                return self._json(store.metrics())
+            if path == "/api/eval/runs":
+                return self._json({"runs": store.list_eval_runs(limit(10))})
+            if path == "/api/decisions":
+                return self._json({"decisions": store.list_decisions(limit(20))})
+            if path == "/api/uploads":
+                return self._json({"uploads": store.list_uploads(limit(20))})
+            if path == "/api/tools":
+                # 已注册工具（插件）清单：界面上"系统组成"用
+                from plugins import tool_manifest
+                return self._json({"tools": tool_manifest()})
+            if path == "/api/agents":
+                # 子智能体清单：界面上"系统组成"用（不构建工作流，见 agents.sub_agent_manifest）
+                from agents import sub_agent_manifest
+                return self._json({"agents": sub_agent_manifest()})
+            if path == "/api/profile_fields":
+                # 资格判定表单的字段定义：前端按它自动生成表单，后端加字段前端不用改
+                from decision import PROFILE_FIELDS
+                return self._json({"fields": PROFILE_FIELDS})
+            return self._json({"error": "not found", "path": path}, 404)
+        except Exception as exc:
+            return self._failure(exc)
+
+    def do_POST(self):
+        path = self.path.split("?")[0]
+        try:
+            if self.headers.get("Sec-Fetch-Site") in {"cross-site", "same-site"}:
+                raise RequestError("请从校园办事通页面发起操作", 403)
+            if path == "/api/login":
+                body = self._read_body(path)
+                password = body.get("password", "")
+                if not isinstance(password, str) or len(password) > 256:
+                    raise RequestError("密码格式不正确")
+                r = auth.login(read_text(body, "user_id", 120), password,
+                               self._client_ip(), self.headers.get("User-Agent", ""))
+                if not r.get("ok"):
+                    return self._json({"error": r.get("error")}, 401)
+                return self._json({"ok": True, "user": r["user"]}, 200,
+                                  extra=self._session_cookie(r["token"]))
+            if path == "/api/logout":
+                auth.logout(auth.cookie_token(self.headers.get("Cookie", "")))
+                return self._json({"ok": True}, 200, extra=self._session_cookie("", max_age=0))
+
+            # ---------- 其余接口都要登录 ----------
+            user = self._user()
+            if not user:
+                return self._json({"error": "未登录或登录已过期，请重新登录", "跳转": "/login.html"}, 401)
+
+            body = self._read_body(path)
+            if path == "/api/chat":
+                result = api_chat(body, user)
+                return self._json(result, 400 if result.get("error") else 200)
+            if path == "/api/decision":
+                return self._json(api_decision(body))
+            if path == "/api/tickets":
+                return self._json(api_create_ticket(body, user))
+            m = re.fullmatch(r"/api/tickets/([\w\-]+)/status", path)
+            if m:
+                # 推进工单只能由管理员做（前端隐藏按钮只是礼貌，拦截在这里）
+                if not auth.can(user, "ticket.advance"):
+                    return self._json({"error": f"当前身份（{user['role']}）不能修改工单状态，请用受理台账号登录"}, 403)
+                st = read_text(body, "status", 10)
+                if st not in store.TICKET_TRANSITIONS:
+                    return self._json({"error": "status 只能是 已受理/派单中/已完工/已取消"}, 400)
+                result = store.update_ticket_status(m.group(1).upper(), st, read_text(body, "note", 300))
+                return self._json(result, result.pop("http_status", 200))
+            if path == "/api/eval":
+                if not auth.can(user, "ops.view"):
+                    return self._json({"error": "需要管理员身份"}, 403)
+                return self._json(api_eval(body))
+            if path == "/api/upload":
+                return self._json(api_upload(body, user))
+            return self._json({"error": "not found", "path": path}, 404)
+        except Exception as exc:
+            return self._failure(exc)
+
+
+# ======================================================================
+# 四、启动
+# ======================================================================
+def serve(host: str = None, port: int = None, announce: bool = True):
+    """启动 HTTP 服务（阻塞）。"""
+    host = host or BACKEND_HOST
+    port = int(port or BACKEND_PORT)
+    db.init_db()                       # 启动先建表（幂等），防止第一次跑就报错
+    expired = auth.cleanup_expired()   # 顺手清掉过期会话（不清也不影响正确性，只是表会脏）
+    httpd = ThreadingHTTPServer((host, port), Handler)
+    if announce:
+        n_users = len(store.list_users())
+        print("=" * 68)
+        print("校园办事通 · 真实数据后端已启动")
+        print(f"  系统界面  http://{host}:{port}/          （先登录，再进总览/问答/报修/工单/判定/知识库/观测）")
+        print(f"  状态页    http://{host}:{port}/status    （朴素表格，运维看一眼各表行数）")
+        print(f"  存储后端  {STORAGE_BACKEND}   数据库 {DB_FILE}")
+        print(f"  账号数    {n_users}" + ("" if n_users else "  ← 还没有账号，谁登录不了！用 python3 -m backend.cli user add 建一个"))
+        if expired:
+            print(f"  已清理过期会话 {expired} 条")
+        print(f"  数据概览  {json.dumps(db.counts(), ensure_ascii=False)}")
+        if not ui_available():
+            print(f"  注意：界面文件缺失（{UI_DIR}）—— 只提供接口与状态页")
+        print("  停止服务  Ctrl+C（部署为 systemd 服务时用 systemctl --user stop campus-agent）")
+        print("=" * 68, flush=True)
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        print("\n已停止。")
+    finally:
+        httpd.server_close()
+
+
+if __name__ == "__main__":
+    serve()

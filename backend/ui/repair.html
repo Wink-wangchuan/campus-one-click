@@ -1,0 +1,435 @@
+<!DOCTYPE html>
+<!--
+  ui/repair.html —— 拍照报修（"能看"这一层的完整流程）
+  ================================================================
+  流程（每一步都真的在调后端，不是界面上的假动作）：
+    1) 选照片 → base64 上传 /api/upload（服务端落盘 + 元数据入库 + 先识别一次）
+    2) 带 image_path 与"位置+现象"文字走 /api/chat（完整智能体链路）
+    3) 结果区显示：识别结论（类型/紧急度/置信度/依据）+ 助手回答 + 是否已建单
+    4) 助手因置信度低没有建单时，这里给受理员一个「确认并提交」按钮 ——
+       这正是"人类兜底"该有的样子：机器不确定就不要自己拍板。
+
+  v2 → v3 只改视觉与结构，接口一个没动：
+    1) 两列骨架从 .cols 的等宽 flex 换成 400px + 自适应 的 grid：
+       受理单是"填完就走"的表单，固定宽度才让一行标签+输入对得齐；
+       右栏要放识别结论、工单、表格，需要吃掉剩余的全部宽度。
+    2) 「怎么用」从一段 ol 拆成三张 .result 卡片（每张一个 .rt 小标题）：
+       三条步骤本来就互相独立，卡片边界让"拍照→受理→兜底"分得更清楚。
+    3) 识别与降级说明从右栏挪到页底整宽，改用 .grid-3 三张小卡片：
+       它是"系统怎么降级"的支撑材料，不属于主流程，放在页底既不挡路，
+       又因为整宽而不再是右栏里一条被压扁的长表格。
+    4) 照片预览加强：缩略图 + 文件名/大小 + 「移除」，并让选择框本身变成
+       虚线投放区（base.css 里 input[type=file] 已经是 dashed）。
+    5) 状态文字 (#state) 带颜色圆点：灰=待提交、蓝=处理中、绿=成功、红=失败。
+       一行纯文字很难在一瞥之间判断"到底成没成"。
+  其它 v2 修好的功课全部保留：右栏首屏给三步引导而不是一句"还没有提交"、
+  置信度用 App.confBar()、提交按钮用 App.setBusy()、工单表自动横滚。
+  ================================================================
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>设施报修 · 校园办事通</title>
+<link rel="icon" type="image/png" sizes="64x64" href="/assets/campus-favicon.png">
+<link rel="stylesheet" href="assets/base.css">
+<style>
+  /* 本页私有排版。理由写在每段上面 —— 这些规则只服务于"受理单 + 结果"
+     这一个两列关系，放进 base.css 会被别的页面无辜继承。 */
+
+  /* 两列骨架：左表单固定 400px（够放下 116px 标签 + 输入框），
+     右栏吃掉剩余宽度。minmax(0,1fr) 而不是 1fr：右栏里有表格，
+     裸 1fr 的最小宽度取内容的 min-content，宽表会把整行顶破。 */
+  .rgrid{
+    display: grid;
+    grid-template-columns: minmax(0, 400px) minmax(0, 1fr);
+    gap: var(--sp-4);
+    align-items: start;
+  }
+  .rgrid > .rcol{ min-width: 0; }
+  .rgrid > .rcol > .panel:last-child{ margin-bottom: 0; }
+
+  /* 照片预览行：缩略图 + 文字说明 + 移除按钮竖向居中。
+     align-items:flex-start 会让"移除"按钮贴着图片顶端，看起来像放歪了。 */
+  .pv{ display: flex; gap: var(--sp-3); align-items: flex-start; margin-top: var(--sp-2); }
+  .pv .meta{ min-width: 0; flex: 1 1 auto; }
+  .pv .meta .nm{
+    font-size: var(--text-sm); font-weight: 500; color: var(--text);
+    overflow-wrap: anywhere;
+  }
+
+  /* 结果区里的"工单号"是要被抄下来/念出来的关键值，给它一个字号待遇 */
+  .tid{
+    font-family: var(--font-mono); font-size: var(--text-md); font-weight: 600;
+    letter-spacing: -.01em; color: var(--text);
+    background: var(--surface-3); border-radius: var(--r-sm);
+    padding: 1px 6px;
+  }
+
+  /* 状态文字：一个色点 + 一句话。颜色只是辅助，文字本身要能看懂 */
+  #state{ display: inline-flex; align-items: center; gap: 6px; }
+  #state::before{
+    content: ""; width: 7px; height: 7px; border-radius: 50%;
+    background: var(--text-faint); flex: 0 0 auto;
+  }
+  #state.busy::before{ background: var(--info); }
+  #state.ok::before{ background: var(--success); }
+  #state.bad::before{ background: var(--danger); }
+  #state.ok{ color: var(--success); font-weight: 500; }
+  #state.bad{ color: var(--danger); font-weight: 500; }
+
+  /* 初始引导的三张步骤卡：去掉 .result 的底色，只留边框，
+     三张连在一起时不至于变成三大块色斑 */
+  .steps{ display: grid; gap: var(--sp-3); }
+  .steps .result{ background: var(--surface); }
+  .steps .result .rt{ display: flex; align-items: center; gap: var(--sp-2); }
+  .steps .result .rt .n{
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 20px; height: 20px; flex: 0 0 auto;
+    border-radius: 50%;
+    background: var(--primary-subtle); color: var(--primary);
+    font-size: var(--text-xs); font-weight: 700;
+  }
+
+  /* 页底三张降级说明卡：标题下压一行说明，行高收紧一点 */
+  .degrade .result{ background: var(--surface); }
+  .degrade .result p{ margin: 0; color: var(--text-secondary); line-height: 1.6; }
+
+  /* ≤1024px：两列改单列，表单在结果之前（先填再看得出的结论）。
+     这里必须写成 minmax(0,1fr)，写 1fr 会被右栏宽表顶宽 —— 详见 base.css
+     第 1016 行同样的注释。 */
+  @media (max-width: 1024px){
+    .rgrid{ grid-template-columns: minmax(0, 1fr); }
+  }
+</style>
+</head>
+<body>
+
+<div class="shell">
+  <aside class="nav"></aside>
+
+  <main class="page">
+    <div class="pagehead">
+      <h1>设施报修</h1>
+      <p>告诉我们故障位置和现象。可上传照片辅助判断，提交后可跟踪进度。</p>
+    </div>
+
+    <!-- 全局提示条：成功/警告/失败都往这里写。空的时候 base.css 让它自动隐藏 -->
+    <div class="banner" id="banner"></div>
+
+    <div class="rgrid">
+      <!-- ============ 左：受理单 ============ -->
+      <section class="rcol">
+        <div class="panel">
+          <h2>受理单</h2>
+          <div class="bd">
+            <form class="stack" id="form">
+              <div class="f wide">
+                <label for="photo">故障照片</label>
+                <div>
+                  <input type="file" id="photo" accept="image/jpeg,image/png,image/webp" aria-describedby="photoName">
+                  <!-- 预览放在这里：选完就能确认拍没拍糊，不用等上传完再后悔。
+                       用内联 display 而不是 hidden 属性 —— .pv 是 display:flex
+                       的作者样式，会盖掉浏览器对 [hidden] 的默认隐藏。 -->
+                  <div class="pv" id="photoPreview" style="display:none">
+                    <img class="thumb" id="thumb" alt="故障照片预览">
+                    <div class="meta">
+                      <div class="hint" id="photoSize">—</div>
+                      <button class="btn small ghost mt-2" id="clearPhoto" type="button">移除照片</button>
+                    </div>
+                  </div>
+                  <!-- #photoName 是"选了什么"的唯一状态行：未选、已选、移除
+                       都往这一个节点写，业务代码少一条分支，外部检查工具也只需
+                       认这一个 id（v2 契约原样保留）。 -->
+                  <div class="hint" id="photoName">选填，支持 JPG、PNG 或 WebP，最多 8 MB。</div>
+                </div>
+              </div>
+
+              <div class="f">
+                <label for="location">位置 <span class="hint">必填</span></label>
+                <input type="text" id="location" required maxlength="120" placeholder="例如：3号宿舍楼502" autocomplete="off">
+              </div>
+
+              <div class="f">
+                <label for="category">类型</label>
+                <select id="category">
+                  <option>其他</option><option>水电</option><option>门锁</option><option>家具</option>
+                  <option>网络</option><option>空调</option>
+                </select>
+              </div>
+
+              <div class="f">
+                <label for="desc">现象描述 <span class="hint">必填</span></label>
+                <textarea id="desc" rows="3" required maxlength="1500" placeholder="例如：洗手池下面一直在滴水，地面已有积水"></textarea>
+              </div>
+
+              <div class="f">
+                <label for="contact">联系方式</label>
+                <input type="text" id="contact" maxlength="100" placeholder="手机号或微信号（可不填）" autocomplete="off">
+              </div>
+
+              <div class="f">
+                <label></label>
+                <div class="formbar" style="padding-top:0">
+                  <button class="btn primary" id="submit" type="submit">提交报修</button>
+                  <span class="hint" id="state" role="status">等待提交</span>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ 右：受理结果 + 最近拍照工单 ============ -->
+      <section class="rcol">
+        <div class="panel">
+          <h2>受理结果 <span class="hint" id="resultHint">提交后在这里显示</span></h2>
+          <!--
+            初始状态不是一句干枯的"还没有提交"，而是「怎么用」三步 ——
+            右栏首屏本来就空，空的宽度正好用来回答"我该干什么"。
+          -->
+          <div class="bd" id="result" aria-live="polite">
+            <div class="steps">
+              <div class="result">
+                <div class="rt"><span class="n">1</span>拍照 + 填位置</div>
+                <p class="hint" style="margin:0">左栏选一张故障照片，填清「位置」和「现象」。位置是派单的必要信息，缺了系统不会建单。</p>
+              </div>
+              <div class="result">
+                <div class="rt"><span class="n">2</span>点「提交报修」</div>
+                <p class="hint" style="margin:0">照片先做图像理解（故障类型 / 紧急度 / 置信度），再带着结论进完整智能体链路。</p>
+              </div>
+              <div class="result">
+                <div class="rt"><span class="n">3</span>看结论，必要时人工兜底</div>
+                <p class="hint" style="margin:0">置信度够高会自动建单；不够高就强制人工确认，在这块里点「确认并提交」。</p>
+              </div>
+            </div>
+            <div class="hint mt-3">提交后这块会换成识别结论、助手回答和工单号。</div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <h2>最近的拍照工单</h2>
+          <div class="bd tight">
+            <!-- table.data 会被 app.js 自动套 .table-wrap（窄屏横向滚动） -->
+            <table class="data">
+              <thead><tr><th>工单号</th><th>地点</th><th>类型</th><th>状态</th></tr></thead>
+              <tbody id="photoTickets">
+                <tr><td colspan="4"><span class="skel w80"></span></td></tr>
+                <tr><td colspan="4"><span class="skel w60"></span></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- ============ 页底：识别与降级说明 ============ -->
+    <div class="panel" style="margin-top:var(--sp-4)">
+      <h2>识别与降级 <span class="hint">没接视觉模型时怎么办</span></h2>
+      <div class="bd">
+        <div class="grid-3 degrade">
+          <div class="result">
+            <div class="rt">接真实视觉模型时</div>
+            <p>给出故障类型、紧急度、置信度与一句判断依据。</p>
+          </div>
+          <div class="result">
+            <div class="rt">没接视觉模型时</div>
+            <p>自动降级为「关键词判断」，并把置信度压低、强制人工确认 —— 链路不中断，但不擅自派单。</p>
+          </div>
+          <div class="result">
+            <div class="rt">照片存哪</div>
+            <p>服务端 <span class="mono">data/uploads/</span>，元数据（文件名 / 大小 / 指纹）入 <span class="mono">uploads</span> 表；正式项目换成华为云 OBS。</p>
+          </div>
+        </div>
+        <div class="hint mt-3">
+          接口链路：<span class="mono">POST /api/upload → POST /api/chat →（必要时）POST /api/tickets</span>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<script src="assets/app.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const banner = $('banner');
+let previous = null;
+
+const photoIn = $('photo');
+let previewUrl = '';
+
+function showPhoto(f) {
+  if (previewUrl) { URL.revokeObjectURL(previewUrl); previewUrl = ''; }
+
+  if (!f) {
+    $('photoPreview').style.display = 'none';
+    $('thumb').removeAttribute('src');
+    $('photoName').textContent = '选填，支持 JPG、PNG 或 WebP，最多 8 MB。';
+    return;
+  }
+
+  previewUrl = URL.createObjectURL(f);
+  $('thumb').src = previewUrl;
+  $('photoPreview').style.display = 'flex';
+  $('photoName').textContent = '已选择：' + f.name;
+  $('photoSize').textContent = Math.max(1, Math.round(f.size / 1024)) + ' KB · 发送时自动上传识别';
+}
+
+photoIn.onchange = () => showPhoto(photoIn.files[0]);
+
+$('clearPhoto').onclick = () => {
+  photoIn.value = '';
+  showPhoto(null);
+};
+
+function renderResult(up, chat, draft) {
+  let html = '';
+
+  if (up && up.vision) {
+    const v = up.vision;
+    html += '<div class="result' + (v.need_confirm ? ' warn' : ' ok') + '">' +
+      '<b>图像理解结论</b><br>' +
+      '故障类型：<b>' + App.esc(v.fault_type) + '</b>　紧急度：' + App.esc(v.urgency) +
+      '　识别方式：' + App.esc(v.backend) + '<br>' +
+      '置信度：' + App.confBar(v.confidence) + '　需人工确认：' + (v.need_confirm ? '<b>是</b>' : '否') +
+      '<div class="hint" style="margin-top:4px">判断依据：' + App.esc(v.reason) + '</div>' +
+      (up.image_url ? '<div style="margin-top:6px"><img class="thumb-big" src="' +
+        App.esc(up.image_url) + '" alt="故障照片"></div>' : '') +
+      '</div>';
+  }
+
+  if (chat) {
+    html += '<div style="margin-top:8px"><b>助手回答</b>（处理者 ' + App.esc(chat.agent) +
+      '，分支 ' + App.esc(chat.branch) + '，耗时 ' + App.esc(chat.latency_ms) + ' ms）' +
+      '<div class="bubble" style="margin-top:4px">' + App.esc(chat.answer) + '</div></div>';
+
+    if (chat.ticket) {
+      html += ticketReceipt(chat.ticket);
+    } else if (chat.branch !== 'blocked') {
+      html += '<div class="result warn" style="margin-top:8px">核对故障位置和类型后，可提交工单。' +
+        '<button type="button" class="btn small" id="forceTicket" style="margin-left:6px">确认并提交</button></div>';
+    }
+  }
+
+  $('result').innerHTML = html;
+  $('resultHint').textContent = chat.ticket ? '已受理' : '识别完成';
+  if ($('forceTicket')) {
+    $('forceTicket').onclick = () => confirmTicket(draft);
+  }
+}
+
+function ticketReceipt(ticket) {
+  return '<div class="result ok" style="margin-top:8px">已受理 <a class="mono ticket-link" href="tickets.html?id=' +
+    encodeURIComponent(ticket.ticket_id) + '">' + App.esc(ticket.ticket_id) + '</a>｜' +
+    App.badge(ticket.status) + '｜' + App.esc(ticket.location) + '</div>';
+}
+
+function finish(ticket, draft) {
+  App.banner(banner, 'ok', '已建工单 ' + ticket.ticket_id + '，可随时查看进度。');
+  if (draft.file === $('photo').files[0] && draft.description === $('desc').value.trim()) {
+    $('form').reset();
+    $('photo').onchange();
+  }
+  $('resultHint').textContent = '已受理';
+  previous = null;
+  loadPhotoTickets();
+}
+
+function formValues() {
+  return { location: $('location').value.trim(), description: $('desc').value.trim(),
+    category: $('category').value, contact: $('contact').value.trim() };
+}
+
+function matchesDraft(draft) {
+  return draft.file === $('photo').files[0] && draft.snapshot === JSON.stringify(formValues());
+}
+
+async function confirmTicket(draft) {
+  if (draft.file !== $('photo').files[0] || draft.description !== $('desc').value.trim()) {
+    App.banner(banner, 'warn', '照片或现象描述已更改，请重新识别。');
+    return;
+  }
+  if (!$('form').reportValidity()) {
+    return;
+  }
+  const btn = $('forceTicket');
+  btn.disabled = true;
+  $('submit').disabled = true;
+  try {
+    const r = await App.post('/api/tickets', { ...formValues(), upload_id: draft.upload.upload_id });
+    btn.parentElement.outerHTML = ticketReceipt(r.ticket);
+    $('state').textContent = '已受理';
+    finish(r.ticket, draft);
+  } catch (e) {
+    App.banner(banner, 'bad', '建单失败：' + e.message);
+    btn.disabled = false;
+  } finally {
+    $('submit').disabled = false;
+  }
+}
+
+$('form').onsubmit = async (event) => {
+  event.preventDefault();
+  if ($('submit').disabled) return;
+  const values = formValues();
+  if (!values.location || !values.description) {
+    App.banner(banner, 'warn', '请填写故障位置和现象描述。');
+    return;
+  }
+  const f = $('photo').files[0];
+  if (!previous || !matchesDraft(previous)) {
+    previous = { file: f, snapshot: JSON.stringify(values), description: values.description,
+      requestId: App.requestId() };
+  }
+  const draft = previous;
+  $('submit').disabled = true;
+  $('state').textContent = f ? '正在识别照片…' : '正在受理…';
+  App.banner(banner, '', '');
+  $('result').textContent = '正在处理，请稍候…';
+  try {
+    if (!f) {
+      const r = await App.post('/api/tickets', { ...values, request_id: draft.requestId });
+      $('result').innerHTML = ticketReceipt(r.ticket);
+      $('state').textContent = '已受理';
+      finish(r.ticket, draft);
+      return;
+    }
+    if (!draft.upload) {
+      draft.upload = await App.uploadPhoto(f, values.description);
+      if (matchesDraft(draft) && values.category === '其他' &&
+          [...$('category').options].some(option => option.value === draft.upload.vision.fault_type)) {
+        $('category').value = draft.upload.vision.fault_type;
+        draft.snapshot = JSON.stringify(formValues());
+      }
+    }
+    const chat = await App.post('/api/chat', { ...values, upload_id: draft.upload.upload_id,
+      question: values.location + ' ' + values.description + '，请帮我报修处理。' });
+    renderResult(draft.upload, chat, draft);
+    $('state').textContent = chat.ticket ? '已受理' : ($('forceTicket') ? '待确认' : '');
+    if (chat.ticket) finish(chat.ticket, draft);
+  } catch (e) {
+    App.banner(banner, 'bad', '受理失败：' + e.message);
+    $('result').textContent = '请检查表单内容后重试。';
+    $('state').textContent = '提交失败';
+  } finally {
+    $('submit').disabled = false;
+  }
+};
+
+async function loadPhotoTickets() {
+  try {
+    const d = await App.get('/api/tickets?source=photo&limit=6');
+    const rows = d.tickets || [];
+    $('photoTickets').innerHTML = rows.length ? rows.map(t =>
+      '<tr><td class="mono">' + App.esc(t.ticket_id) + '</td><td>' + App.esc(t.location) + '</td>' +
+      '<td>' + App.esc(t.category) + '</td><td>' + App.badge(t.status) + '</td></tr>').join('')
+      : App.emptyRow(4, '还没有照片报修的工单');
+  } catch (e) {
+    $('photoTickets').innerHTML = App.emptyRow(4, '读取失败：' + e.message);
+  }
+}
+
+App.renderShell('repair.html').then(loadPhotoTickets);
+</script>
+</body>
+</html>

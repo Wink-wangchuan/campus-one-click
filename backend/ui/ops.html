@@ -1,0 +1,611 @@
+<!DOCTYPE html>
+<!--
+  backend/ui/ops.html —— 观测与评估（系统的"运行证据"）· v3
+  ================================================================
+  这一页是给两种人看的：
+    · 运维/队友：服务忙不忙、哪次调用失败、哪个环节慢
+    · 评委/老师：这套东西有没有被测过？改完是变好了还是变差了？
+  观测数据与评估结果都存在数据库里（服务重启不丢），不是内存里的临时统计。
+  「跑一次评估」会真的把评测集跑一遍（25 条用例 × 10 类评估器），耗时几秒。
+
+  ⚠️ 四条"上一轮修对、这一轮不能退化"的实现：
+
+  1. **5 个标签页 + 按需加载 + URL hash。**
+     原来 8 块面板竖着摞，全展开要滚七八屏。现在一屏一个话题。
+     按需加载不是优化，是**权限**：users / login_events 只有管理员能读，
+     一进页面就打 8 个接口的话，学生必定吃两个 403，看起来像系统坏了。
+     状态进 hash（#eval / #auth / …）—— 答辩时常直接把这屏链接给对方。
+
+  2. **先 await renderShell 再 activate()。**
+     renderShell 内部 await /api/me 之后 App.me() 才有值。不等就直接渲染，
+     第一个标签页读到 me = null，loadIdentities() 会误判成"未登录"。
+     这是真发生过的 bug。
+
+  3. **决策留痕用「小片摘要 + 折叠 JSON」，不是整段 JSON。**
+     理由见 index.html 顶部：一段 {"grade":2,...} 没有断行点，
+     会把单元格撑到几百像素、把面板顶出屏幕。
+
+  4. **异常列用可折行文本，不用 .badge。**
+     .badge 是 white-space:nowrap 的胶囊，一条长堆栈会被它拉成一条不断的长条
+     —— 那正是"JSON 撑破面板"的同类问题。
+
+  v3 相对 v2 的结构改动：
+    · 标签条重做：v3 的主色是 indigo，选中态用主色底 + 白字（胶囊式）
+      而不是 v2 的「底部 2px 下划线」。理由：v3 全面用了圆角与阴影，
+      一条细下划线在这个视觉体系里太弱，读不出"我在哪一页"。
+    · 指标区从"panel 里套 metrics"改成独立卡片（.m 自己就是卡片，
+      再套一层 panel 就成了卡片套卡片）。
+    · 标签条吸顶：切到"调用链"往下滚 25 行时，标签条还在头顶，
+      不用滚回顶部才能换页。
+  ================================================================
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>观测与评估 · 校园办事通</title>
+<link rel="icon" type="image/png" sizes="64x64" href="/assets/campus-favicon.png">
+<link rel="stylesheet" href="assets/base.css">
+<style>
+  /* ---------- 标签条 ----------
+     吸顶：这一页每个标签下的表都可能很长（调用链 25 行、评估历史 10 轮），
+     滚到底部想换下一个标签时不该先滚回顶。
+     top 取 --header-h（顶栏高度），否则会被顶栏盖住。
+     横向可滚：窄屏 5 个标签塞不下一行，滚动比折行更稳（折行会把内容顶下去）。 */
+  .tabs{
+    display: flex; gap: 4px;
+    margin: 0 0 var(--sp-4);
+    padding: 4px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    background: var(--surface-2);
+    overflow-x: auto; overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    position: sticky; top: var(--header-h); z-index: 2;
+  }
+  .tabs::-webkit-scrollbar{ display: none; }
+  .tabs button{
+    flex: 0 0 auto;
+    display: inline-flex; align-items: center; gap: 5px;
+    height: 32px; padding: 0 var(--sp-4);
+    border: 1px solid transparent; border-radius: var(--r-sm);
+    background: transparent; color: var(--text-secondary);
+    font-size: var(--text-sm); font-weight: 500;
+    cursor: pointer; white-space: nowrap;
+    transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease),
+                border-color var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease);
+  }
+  .tabs button:hover{ background: var(--surface-3); color: var(--text); }
+  /* 选中态用主色实心：v3 里"当前在哪"是主色该管的少数几件事之一 */
+  .tabs button[aria-selected="true"]{
+    background: var(--primary); border-color: var(--primary);
+    color: var(--on-primary); font-weight: 600;
+    box-shadow: 0 1px 2px rgba(79,70,81,.2);
+  }
+  .tabs button[aria-selected="true"]:hover{
+    background: var(--primary-hover); border-color: var(--primary-hover);
+  }
+  .tabs button .n{
+    font-size: var(--text-xs); font-weight: 400; opacity: .75;
+  }
+  /* 隐藏的 tabpanel：base.css 没有这条，必须自己写，否则 hidden 属性会被
+     display:grid / flex 的规则覆盖掉（HTML 的 hidden 只是 display:none 的
+     弱声明，任何显式 display 都能盖过它）。 */
+  .tabpanel[hidden]{ display: none !important; }
+  @media (max-width: 720px){
+    .tabs{ margin-bottom: var(--sp-3); }
+    .tabs button{ padding: 0 var(--sp-3); font-size: var(--text-xs); }
+  }
+
+  /* ---------- 运行指标列数 ----------
+     本页 7 项指标（奇数），列数不是随便选的：每种列数下都要让"最后一个
+     落单的卡"补齐整行，否则会露出一块空白，看着像数据没加载完。
+       · 宽屏 4 列 → 4 + 3：最后一张横跨 2 列，第二行刚好铺满
+       · 中屏 3 列 → 3 + 3 + 1：最后一张横跨整行
+       · 窄屏 2 列 → 2+2+2+1：最后一张同样横跨整行（交回 base.css 也一样，
+         这里显式写出来是因为下面那条 span 规则要覆盖它）
+     用显式断点而不是 auto-fit：auto-fit 的列数随宽度连续变化，
+     7 项在 6 列时排成 6+1，那个孤零零的卡片比多一行空白更显眼。 */
+  #metricsBox .metrics{ grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  #metricsBox .metrics .m:last-child{ grid-column: span 2; }
+  @media (max-width: 1024px){
+    #metricsBox .metrics{ grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    #metricsBox .metrics .m:last-child{ grid-column: 1 / -1; }
+  }
+  @media (max-width: 720px){
+    #metricsBox .metrics{ grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    #metricsBox .metrics .m:last-child{ grid-column: 1 / -1; }
+  }
+
+  /* ---------- 决策留痕：小片 + 折叠 JSON（同 index.html） ---------- */
+  .prof-chips{ display: flex; flex-wrap: wrap; gap: 2px 5px; }
+  .prof-chips .chip{ margin: 0; }
+  .proffull{ margin-top: 4px; }
+  .proffull > summary{
+    cursor: pointer; font-size: var(--text-xs); color: var(--text-muted);
+    list-style: none; user-select: none; width: fit-content;
+  }
+  .proffull > summary::-webkit-details-marker{ display: none; }
+  .proffull > summary::before{ content: "▸ "; }
+  .proffull[open] > summary::before{ content: "▾ "; }
+  .proffull > summary:hover{ color: var(--primary); }
+  .proffull pre{
+    margin: 6px 0 0; padding: 8px 10px; max-height: 160px; overflow: auto;
+    background: var(--surface-3); border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    white-space: pre-wrap; word-break: break-all;
+    font-family: var(--font-mono); font-size: var(--text-xs);
+    color: var(--text-secondary); line-height: 1.55;
+  }
+  #decTable td:nth-child(3), #decTable th:nth-child(3){ max-width: 340px; }
+
+  /* ---------- 各表的"长文本列"上限 ----------
+     评估结果的"按类别/按评估器"是 "正向用例 100%；边界用例 100%；…" 式的长串，
+     调用链的"问题"是整句中文。给这两列设上限 + 折行，避免它们把后面的列挤出去。 */
+  #runTable td:nth-child(6), #runTable td:nth-child(7){
+    max-width: 300px; font-size: var(--text-xs); color: var(--text-secondary);
+  }
+  #traceTable td:nth-child(2){ max-width: 320px; }
+  /* 异常列：见文件头第 4 条 —— 必须是可折行文本，不能用 .badge 胶囊 */
+  #traceTable td.err-cell{
+    max-width: 260px; color: var(--danger); font-size: var(--text-xs); line-height: 1.5;
+  }
+
+  /* 评估控制条 */
+  .evalbar{ display: flex; gap: var(--sp-3); align-items: center; flex-wrap: wrap; }
+  .evalbar .grow{ flex: 1 1 auto; min-width: 0; }
+  .evalbar label{ white-space: nowrap; }
+
+  /* 身份分区：账号表 / 登录记录表上下排（都要 5-6 列，并排会都看不清） */
+  .auth-stack{ display: grid; gap: var(--sp-4); }
+
+  /* 处理分布：meter 表只有两列（名称 + 条），第一列限宽避免长名字把条挤没 */
+  #agentDist td:first-child{ white-space: nowrap; width: 1%; }
+  #agentDist td.num{ white-space: nowrap; width: 1%; text-align: right; }
+</style>
+</head>
+<body>
+
+<div class="shell">
+  <aside class="nav"></aside>
+
+  <main class="page">
+    <div class="pagehead">
+      <h1>观测与评估</h1>
+      <!-- 说明文字刻意压在一行内（约 72ch 的 max-width 边界）：再长一个字符
+           就会把「库」孤零零折到第二行，视觉上像个错字。 -->
+      <p>查看智能体运行状态、评测结果和登录记录。</p>    </div>
+
+    <div class="banner" id="banner"></div>
+
+    <!-- role=tablist + aria-controls：键盘/读屏用户能知道"这一排是标签"。
+         每个标签的 aria-selected 由 activate() 维护，纯 CSS 靠它出选中态。 -->
+    <div class="tabs" role="tablist" aria-label="观测分区">
+      <button role="tab" id="tab-overview" aria-controls="p-overview" aria-selected="true" data-tab="overview">运行概览</button>
+      <button role="tab" id="tab-eval"     aria-controls="p-eval"     aria-selected="false" data-tab="eval">评估 <span class="n" id="evalCount"></span></button>
+      <button role="tab" id="tab-auth"     aria-controls="p-auth"     aria-selected="false" data-tab="auth">身份与审计</button>
+      <button role="tab" id="tab-trace"    aria-controls="p-trace"    aria-selected="false" data-tab="trace">调用链</button>
+      <button role="tab" id="tab-data"     aria-controls="p-data"     aria-selected="false" data-tab="data">决策与上传</button>
+    </div>
+
+    <!-- ========== 1. 运行概览 ========== -->
+    <section class="tabpanel" id="p-overview" role="tabpanel" aria-labelledby="tab-overview">
+      <div class="sec" style="margin-bottom:var(--sp-4)">
+        <div style="display:flex;align-items:baseline;gap:var(--sp-3);flex-wrap:wrap;margin-bottom:var(--sp-3)">
+          <h2 style="font-size:var(--text-md);font-weight:600;letter-spacing:-.015em">运行指标</h2>
+          <span class="hint" id="metricStamp">—</span>
+        </div>
+        <div id="metricsBox"></div>
+      </div>
+
+      <div class="panel">
+        <h2>处理分布 <span class="hint">各子智能体接到的问题数</span></h2>
+        <div class="bd tight">
+          <table class="data"><tbody id="agentDist"></tbody></table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ========== 2. 评估 ========== -->
+    <section class="tabpanel" id="p-eval" role="tabpanel" aria-labelledby="tab-eval" hidden>
+      <div class="panel">
+        <h2>评估 <span class="hint">评测集：25 条用例 × 10 类评估器</span></h2>
+        <div class="bd">
+          <div class="evalbar">
+            <button class="btn primary" id="runEval" type="button">跑一次评估</button>
+            <label for="evalLimit">条数</label>
+            <select id="evalLimit" style="width:auto">
+              <option value="25">全部 25 条</option>
+              <option value="8">前 8 条（快速）</option>
+            </select>
+            <span class="grow"></span>
+            <span class="hint" id="evalState">未运行</span>
+          </div>
+          <div class="hint mt-3">
+            评估器按类别自动选：正向 / 边界 / 对抗 / 安全合规 / 工具调用 / 多模态 / 决策七类，
+            对应的检查项包括答案贴合、引用来源、红线拦截、工具真调用、图像识别、决策可复现、画像合规等。
+            这是一次真的逐条执行，大约几秒。
+          </div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2>评估历史 <span class="hint">用来对比"这次改完是不是变差了"</span></h2>
+        <div class="bd tight">
+          <table class="data" id="runTable">
+            <thead><tr>
+              <th>轮次</th><th>运行时间</th><th class="num">用例数</th><th class="num">通过数</th>
+              <th class="num">通过率</th><th>按类别</th><th>按评估器</th>
+            </tr></thead>
+            <tbody id="runRows"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ========== 3. 身份与审计 ========== -->
+    <section class="tabpanel" id="p-auth" role="tabpanel" aria-labelledby="tab-auth" hidden>
+      <!-- 权限说明挂这里：由 loadIdentities() 按角色写入，
+           学生看到"为什么查不了"，管理员看到的是空（清掉提示） -->
+      <div id="authNote"></div>
+
+      <div class="auth-stack">
+        <div class="panel">
+          <h2>账号 <span class="hint">账号由服务端数据库管理；登录行为留痕用于安全审计</span></h2>
+          <div class="bd tight">
+            <!-- 这一列的「来源 IP」改成了「创建时间」：/api/users 的返回里
+                 没有 last_login_ip 字段（v1 读它，于是这一列永远是空的「—」）。
+                 登录 IP 在下方的登录记录表里是真实的，不需要在这张表重复。 -->
+            <table class="data">
+              <thead><tr><th>账号</th><th>姓名</th><th>角色</th><th>单位/班级</th><th>最近登录</th><th>创建时间</th></tr></thead>
+              <tbody id="userRows"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="panel">
+          <h2>最近登录记录 <span class="hint">成功与失败都记</span></h2>
+          <div class="bd tight">
+            <table class="data">
+              <thead><tr><th>时间</th><th>账号</th><th>结果</th><th>说明</th><th>来源 IP</th></tr></thead>
+              <tbody id="loginRows"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ========== 4. 调用链 ========== -->
+    <section class="tabpanel" id="p-trace" role="tabpanel" aria-labelledby="tab-trace" hidden>
+      <div class="panel">
+        <h2>最近调用链 <span class="hint">问题原文若含个人数据会以 星号 打码（审计口径）</span></h2>
+        <div class="bd tight">
+          <table class="data" id="traceTable">
+            <thead><tr>
+              <th>时间</th><th>问题</th><th>处理者</th><th>分支</th><th>命中</th>
+              <th>工具</th><th class="num">耗时(ms)</th><th>异常</th>
+            </tr></thead>
+            <tbody id="traceRows"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ========== 5. 决策与上传 ========== -->
+    <section class="tabpanel" id="p-data" role="tabpanel" aria-labelledby="tab-data" hidden>
+      <div class="panel">
+        <h2>决策留痕 <span class="hint">画像数值已掩码，问题原文不落库</span></h2>
+        <div class="bd tight">
+          <table class="data" id="decTable">
+            <thead><tr><th>时间</th><th>判定符合</th><th>画像（掩码）</th></tr></thead>
+            <tbody id="decRows"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2>照片上传记录 <span class="hint">元数据对应 OBS 对象信息</span></h2>
+        <div class="bd tight">
+          <table class="data">
+            <thead><tr><th>时间</th><th>文件名</th><th class="num">大小(KB)</th><th>指纹</th></tr></thead>
+            <tbody id="upRows"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<script src="assets/app.js"></script>
+<script>
+/* ================= 观测与评估逻辑 ================= */
+
+const $ = (id) => document.getElementById(id);
+const banner = $('banner');
+
+/* 画像英文字段 → 中文名（与总览页同一套口径）。
+   决策留痕里的 profile_masked 是掩码后的快照，字段数不定，所以映射表内联。 */
+const PROFILE_LABEL = {
+  grade: '年级', gpa: '绩点', gpa_rank_pct: '排名', avg_score: '均分',
+  discipline: '违纪', poverty_certified: '困难认定', failed_courses: '不及格',
+  credits_ok: '学分', defense_ok: '答辩', transfer_quota: '转入名额',
+};
+
+function profileChips(p, max) {
+  const keys = Object.keys(p || {});
+  if (!keys.length) return '<span class="hint">无画像</span>';
+  const shown = keys.slice(0, max || 5);
+  const rest = keys.length - shown.length;
+  return '<div class="prof-chips">' +
+    shown.map(k => '<span class="chip">' + App.esc(PROFILE_LABEL[k] || k) + ' '
+      + App.esc(App.fmtValue(p[k])) + '</span>').join('') +
+    (rest > 0 ? '<span class="chip on">还 ' + rest + ' 项</span>' : '') + '</div>';
+}
+
+function profileDetail(p) {
+  const json = JSON.stringify(p || {}, null, 2);
+  if (json === '{}') return '';
+  return '<details class="proffull"><summary>完整画像</summary><pre>' + App.esc(json) + '</pre></details>';
+}
+
+/* ---------- 1. 运行概览 ---------- */
+async function loadMetrics() {
+  $('metricsBox').innerHTML = App.skelBlock('metrics');
+  $('agentDist').innerHTML = App.skelRows(3, 3);
+  try {
+    const m = await App.get('/api/metrics');
+    // 「知识库分支命中率」后端给的是一整句 "46/46 = 100.0%"。直接塞进指标格会
+    // 折成两行（其它格子都是一行数字），卡片高度被这一格拉高、看着很乱。
+    // 这里只把百分比放主位（那才是要一眼看到的数），完整分式放到标题的 title，
+    // 鼠标悬停可见，也不用额外占行。
+    const hitRaw = m['知识库分支命中率'] || '—';
+    const hitPct = (String(hitRaw).match(/([\d.]+)\s*%/) || [null, null])[1];
+    $('metricsBox').innerHTML = App.metricsBox([
+      ['调用次数', m['请求数'], '次'],
+      ['平均时延', m['平均时延(ms)'], 'ms'],
+      ['P95 时延', m['P95时延(ms)'], 'ms'],
+      ['失败数', m['失败数'], '次'],
+      ['工具调用', m['工具调用次数'], '次'],
+      ['知识库命中率', hitPct ? hitPct + '%' : hitRaw, ''],
+      ['估算成本', m['估算总成本(元)'], '元'],
+    ]);
+    // 完整分式放进第 6 张卡标签的 title。索引 6 是因为 CSS nth-child 从 1 数，
+    // 而这里是 0 起的数组下标 —— 第 6 项就是"知识库命中率"。
+    const hitEl = $('metricsBox').querySelector('.m:nth-child(6) .lab');
+    if (hitEl) hitEl.title = '知识库分支命中率：' + hitRaw;
+    $('metricStamp').textContent = '数据来源：' + (m['数据来源'] || '—') + '　采集 ' +
+      new Date().toLocaleTimeString('zh-CN', { hour12: false });
+
+    const dist = m['各智能体处理量'] || {};
+    const entries = Object.entries(dist);
+    const maxN = entries.reduce((a, [, n]) => Math.max(a, n), 0);
+    $('agentDist').innerHTML = entries.length
+      ? entries.map(([k, n]) => App.meter(k, n, maxN)).join('')
+      : App.emptyRow(3, '还没有调用记录');
+  } catch (e) {
+    App.banner(banner, 'bad', '读取指标失败：' + e.message);
+    $('metricsBox').innerHTML = '<div class="result bad">指标不可用</div>';
+    $('agentDist').innerHTML = App.emptyRow(3, '指标不可用');
+  }
+}
+
+/* ---------- 2. 评估 ---------- */
+async function loadRuns() {
+  $('runRows').innerHTML = App.skelRows(3, 7);
+  try {
+    const d = await App.get('/api/eval/runs?limit=10');
+    const rows = d.runs || [];
+    $('evalCount').textContent = rows.length ? '共 ' + rows.length + ' 轮' : '';
+    $('runRows').innerHTML = rows.length ? rows.map(r => {
+      const cat = Object.entries(r.by_category || {}).map(([k, v]) => k + ' ' + v + '%').join('；');
+      const ev = Object.entries(r.by_evaluator || {}).map(([k, v]) => k + ' ' + v + '%').join('；');
+      // 通过率用徽标着色：满分绿、80 分以上中性、低于 80 橙 —— 一眼能看出退步
+      const rate = Number(r.pass_rate);
+      const kind = rate >= 99 ? 'ok' : (rate >= 80 ? '' : 'warn');
+      return '<tr><td class="num">#' + App.esc(r.run_id) + '</td>' +
+        '<td class="num-t">' + App.t(r.started_at, true) + '</td>' +
+        '<td class="num">' + App.int(r.total_cases) + '</td>' +
+        '<td class="num">' + App.int(r.passed_cases) + '</td>' +
+        '<td class="num">' + App.chip(App.num(r.pass_rate, 1) + '%', kind) + '</td>' +
+        '<td>' + App.esc(cat || '—') + '</td>' +
+        '<td>' + App.esc(ev || '—') + '</td></tr>';
+    }).join('') : App.emptyRow(7, '还没有评估记录（点上面的「跑一次评估」）');
+  } catch (e) {
+    $('runRows').innerHTML = App.emptyRow(7, '读取失败：' + e.message);
+  }
+}
+
+const runEvalBtn = $('runEval');
+runEvalBtn.onclick = async () => {
+  App.setBusy(runEvalBtn, true, '评测中…');
+  $('evalState').textContent = '正在跑评测集（真的逐条执行，约几秒）…';
+  App.banner(banner, '', '');
+  try {
+    const d = await App.post('/api/eval', { limit: Number($('evalLimit').value) });
+    const rate = Number(d['总体通过率']);
+    App.banner(banner, rate >= 99 ? 'ok' : 'warn',
+      '评估完成：' + d['用例数'] + ' 条用例，通过 ' + d['通过数'] +
+      ' 条，总体通过率 ' + d['总体通过率'] + '%');
+    App.toast('评估完成，通过率 ' + d['总体通过率'] + '%', rate >= 99 ? 'ok' : 'warn');
+    $('evalState').textContent = '完成于 ' + App.t(d['运行时间'], true);
+    // 跑完顺手刷新三块相关数据：历史多一轮、指标里的调用数变了、调用链多几条。
+    // 这里直接调用 loadXxx()，所以要把它们标成"已加载"，否则用户切回那个标签时
+    // activate() 会再触发一次同样的请求 —— 数据一样，白打一次接口。
+    loaded.trace = true; loaded.overview = true;
+    loadRuns();
+    loadMetrics();
+    loadTraces();
+  } catch (e) {
+    App.banner(banner, 'bad', '评估失败：' + e.message +
+      '（评测集为空时先在服务器执行 python3 -m backend.cli seed）');
+    $('evalState').textContent = '失败';
+    App.toast('评估失败：' + e.message, 'bad');
+  } finally {
+    // setBusy 会自己复原按钮原文，不需要手工改回文字
+    App.setBusy(runEvalBtn, false);
+  }
+};
+
+/* ---------- 3. 身份与审计 ---------- */
+async function loadIdentities() {
+  // 这两个接口只对管理员开放，学生进来必然吃 403。
+  // 先自己判一次角色，而不是等接口抛错：一来省两个注定失败的请求，
+  // 二来能把「查不了」解释清楚，而不是让两张表各显示一行「读取失败」——
+  // 那看起来像系统坏了，但其实是权限设计如此。
+  const me = App.me();
+  if (!me || me.role !== '管理员') {
+    const why = me
+      ? '当前账号是「' + me.name + '（' + me.role + '）」，这个分区只对管理员开放。'
+      : '还没有登录，这个分区只对管理员开放。';
+    $('userRows').innerHTML = App.emptyRow(6, '需要管理员身份才能查看账号列表');
+    $('loginRows').innerHTML = App.emptyRow(5, '需要管理员身份才能查看登录记录');
+    // 说明放在分区顶上，比塞在两个空表格里显眼
+    App.banner($('authNote'), 'warn',
+      why + '换成后勤受理台账号（管理员）登录，就能看到全部账号与审计留痕。');
+    return;
+  }
+  App.banner($('authNote'), 'ok', '');  // 管理员身份，清掉上一次的提示
+  $('userRows').innerHTML = App.skelRows(3, 6);
+  $('loginRows').innerHTML = App.skelRows(3, 5);
+  try {
+    const d = await App.get('/api/users');
+    const rows = d.users || [];
+    $('userRows').innerHTML = rows.length ? rows.map(u =>
+      '<tr><td class="mono">' + App.esc(u.user_id) + '</td>' +
+      '<td>' + App.esc(u.name) +
+        // disabled 是后端真实字段；停用的账号照样列出来（审计要看得到），
+        // 但不能让人误以为它还能登录，所以挂一个徽标。
+        (u.disabled ? ' ' + App.chip('已停用', 'bad') : '') + '</td>' +
+      '<td>' + App.roleBadge(u.role) + '</td>' +
+      '<td>' + App.esc(u.dept || '—') + '</td>' +
+      '<td class="num-t">' + App.t(u.last_login_at) + '</td>' +
+      '<td class="num-t">' + App.t(u.created_at) + '</td></tr>').join('')
+      : App.emptyRow(6, '还没有账号，用 python3 -m backend.cli user add 建一个');
+  } catch (e) {
+    $('userRows').innerHTML = App.emptyRow(6, '读取失败：' + e.message);
+  }
+  try {
+    const d = await App.get('/api/login_events?limit=20');
+    const rows = d.events || [];
+    $('loginRows').innerHTML = rows.length ? rows.map(e =>
+      '<tr><td class="num-t">' + App.t(e.created_at, true) + '</td>' +
+      '<td class="mono">' + App.esc(e.user_id) + '</td>' +
+      '<td>' + (e.ok ? App.chip('成功', 'ok') : App.chip('失败', 'bad')) + '</td>' +
+      '<td>' + App.esc(e.reason || '—') + '</td>' +
+      '<td class="mono">' + App.esc(e.client_ip || '—') + '</td></tr>').join('')
+      : App.emptyRow(5, '还没有登录记录');
+  } catch (e) {
+    $('loginRows').innerHTML = App.emptyRow(5, '读取失败：' + e.message);
+  }
+}
+
+/* ---------- 4. 调用链 ---------- */
+async function loadTraces() {
+  $('traceRows').innerHTML = App.skelRows(5, 8);
+  try {
+    const d = await App.get('/api/traces?limit=25');
+    const rows = d.traces || [];
+    $('traceRows').innerHTML = rows.length ? rows.map(r =>
+      '<tr><td class="num-t">' + App.t(r.time, true) + '</td>' +
+      '<td>' + App.esc(r.question) + '</td>' +
+      '<td>' + App.esc(r.agent) + '</td>' +
+      '<td><span class="mono">' + App.esc(r.branch) + '</span></td>' +
+      '<td>' + (r.hit ? App.chip('是', 'ok') : '<span class="hint">否</span>') + '</td>' +
+      '<td>' + App.esc((r.tools || []).join('、') || '—') + '</td>' +
+      '<td class="num">' + App.num(r.total_ms, 2) + '</td>' +
+      // 异常用可折行的文本而不是 chip：chip 是不换行的胶囊，长错误会撑破表格
+      '<td class="err-cell">' + (r.error ? App.esc(r.error) : '—') + '</td></tr>').join('')
+      : App.emptyRow(8, '还没有调用记录（去「智能问答」问一句就会出现）');
+  } catch (e) {
+    $('traceRows').innerHTML = App.emptyRow(8, '读取失败：' + e.message);
+  }
+}
+
+/* ---------- 5. 决策与上传 ---------- */
+async function loadDecisions() {
+  $('decRows').innerHTML = App.skelRows(3, 3);
+  try {
+    const d = await App.get('/api/decisions?limit=10');
+    const rows = d.decisions || [];
+    $('decRows').innerHTML = rows.length ? rows.map(r => {
+      const p = r.profile_masked || {};
+      const elig = r.eligible || [];
+      return '<tr><td class="num-t">' + App.t(r.created_at) + '</td>' +
+        '<td>' + (elig.length ? elig.map(n => App.chip(n, 'ok')).join(' ')
+                              : '<span class="hint">无</span>') + '</td>' +
+        '<td>' + profileChips(p) + profileDetail(p) + '</td></tr>';
+    }).join('') : App.emptyRow(3, '还没有决策记录');
+  } catch (e) {
+    $('decRows').innerHTML = App.emptyRow(3, '读取失败：' + e.message);
+  }
+}
+
+async function loadUploads() {
+  $('upRows').innerHTML = App.skelRows(3, 4);
+  try {
+    const d = await App.get('/api/uploads?limit=10');
+    const rows = d.uploads || [];
+    $('upRows').innerHTML = rows.length ? rows.map(u =>
+      '<tr><td class="num-t">' + App.t(u.uploaded_at) + '</td>' +
+      '<td>' + App.esc(u.filename) + '</td>' +
+      '<td class="num">' + App.num((u.bytes || 0) / 1024, 1) + '</td>' +
+      '<td class="mono">' + App.esc((u.sha256 || '').slice(0, 10)) + '</td></tr>').join('')
+      : App.emptyRow(4, '还没有上传记录');
+  } catch (e) {
+    $('upRows').innerHTML = App.emptyRow(4, '读取失败：' + e.message);
+  }
+}
+
+/* ---------- 标签页调度 ----------
+   loaded 记录已经打过接口的标签：切回去不重复请求。
+   这样 8 个接口不会在进页面时一起涌上来，也避免学生身份一进页面就吃两个 403。 */
+const TAB_LOADERS = {
+  overview: () => { loadMetrics(); },
+  eval:     () => { loadRuns(); },
+  auth:     () => { loadIdentities(); },
+  trace:    () => { loadTraces(); },
+  data:     () => { loadDecisions(); loadUploads(); },
+};
+const loaded = Object.create(null);
+
+function activate(name) {
+  const valid = Object.prototype.hasOwnProperty.call(TAB_LOADERS, name);
+  if (!valid) name = 'overview';
+
+  document.querySelectorAll('.tabs button[data-tab]').forEach(b => {
+    b.setAttribute('aria-selected', b.dataset.tab === name ? 'true' : 'false');
+  });
+  document.querySelectorAll('.tabpanel').forEach(p => {
+    p.hidden = p.id !== 'p-' + name;
+  });
+
+  if (!loaded[name]) { loaded[name] = true; TAB_LOADERS[name](); }
+}
+
+document.querySelectorAll('.tabs button[data-tab]').forEach(b => {
+  b.addEventListener('click', () => {
+    const name = b.dataset.tab;
+    // hash 走 history.replaceState：点标签不该在浏览器历史里堆一串记录，
+    // 否则"后退"要点十几次才离得开这一页
+    if (location.hash !== '#' + name) history.replaceState(null, '', '#' + name);
+    activate(name);
+    App.banner(banner, '', '');
+  });
+});
+
+// 外部改 hash（直接粘链接、或手改地址栏）也要跟着切
+window.addEventListener('hashchange', () => {
+  activate((location.hash || '').replace(/^#/, '') || 'overview');
+});
+
+/* ⚠️ 必须先等 renderShell 完成：它是 async 的，内部 await /api/me 之后才把身份
+   写进 App.me()。不 await 就直接渲染，第一个标签页会以为"还没登录"
+   （loadIdentities 读到的 me 还是 null）——这是真发生过的 bug。 */
+(async () => {
+  try { await App.renderShell('ops.html'); } catch (e) { /* 身份读不到不影响看数据 */ }
+  activate((location.hash || '').replace(/^#/, '') || 'overview');
+})();
+</script>
+</body>
+</html>

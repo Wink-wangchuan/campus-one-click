@@ -1,0 +1,570 @@
+<!DOCTYPE html>
+<!--
+  ui/decide.html —— 资助资格判定（系统的"能算"这层）
+  ================================================================
+  和其他页最大的区别：这一页的结论不走大模型，走政策规则引擎。
+  为什么：资格判定必须可复现——同样的输入永远给同样的结论，否则评估器
+  测不住、学生也不敢信。大模型在这层的角色只是"把结论讲成人话"。
+
+  结论结构：
+    可以申请 / 暂不符合（差哪一条）/ 待补充信息（缺什么字段）
+    + 政策互斥提醒 + 材料清单 + 按截止时间排的待办 + 每条政策出处
+
+  ── v3 重做（现代 SaaS 浅色）改了什么 ───────────────────────────
+  1) 换掉失效的 v2 令牌。v3 的 base.css 把 --line / --panel-2 / --fs-12 /
+     --ink-2 / --warn-soft 这些名字全部重命名了，而 CSS 变量取不到值时
+     整条声明会被丢弃、**页面却一点报错都没有** —— 结果就是 v2 那版里
+     "建议正文的边框底色"和"分组标题的彩色左条"全都静默消失。
+     现在统一用 v3 令牌：--border / --surface-2 / --text-sm / --text-secondary。
+  2) 三段状态不再靠 3px 彩色竖线，改用 .result.ok / .bad / .warn 整块底色。
+     竖线在一屏五六条时非常吵，整块底色才能让人"先看到结论分几类"。
+  3) 指标卡直接用 .metrics（v3 里它是独立卡片，不是塞在面板里的表格）。
+  4) 表单沿用 base.css 的 form.stack/.f，不再本页覆盖列宽 —— 少一处
+     覆盖就少一处跟设计系统脱节的地方。
+  5) await App.renderShell(...) 之后再拉业务数据：renderShell 内部要
+     await /api/me，不等它会有一段时间 App.me() 还是 null（v2 曾因此在
+     tickets 页把管理员渲染成学生）。本页虽然不看身份，但这个顺序要统一。
+
+  ── v2 修好的功课，原样保留（换皮时最容易被改坏）───────────────
+  A. conditions 是对象数组，不是字符串数组：
+       [{"field":"grade","op":">=","value":2,"desc":"二年级以上（含二年级）"}]
+     v1 写 conditions.join('；')，对象被隐式转成字符串，于是"申请条件"
+     整列都是 [object Object] —— 系统历史上最严重的显示 bug。
+     现在一律走 App.condUl(p.conditions, LABELS)，且 desc（政策原文）优先。
+  B. materials 是纯字符串数组 → App.joinList（顿号连接，不是 JSON）。
+  C. exclusive_with 存的是 policy_id（如 ["P2"]）→ 必须经 POLICY_BY_ID
+     映射成政策名字。直接显示 "P2" 没有人看得懂。
+     注意后端真实字段名是 exclusive_with（v1 读的是 mutually_exclusive_with，
+     所以那一列永远是空的）。
+  ================================================================
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>资助资格判定 · 校园办事通</title>
+<link rel="icon" type="image/png" sizes="64x64" href="/assets/campus-favicon.png">
+<link rel="stylesheet" href="assets/base.css">
+<style>
+  /* 本页只补三段 base.css 没有的样式，其余全部复用 v3 设计系统 */
+
+  /* 建议正文是后端拼好的多行纯文本（含【符合】这类小节标题）。
+     必须原样保留换行 —— 所以用 <pre> + pre-wrap，而不是把 \n 换成 <br>：
+     <br> 会让用户复制出来的文字带一堆空行，而且行高不可控。
+     字体换成无衬线（等宽字体读大段中文非常累），字号跟正文一致。 */
+  .advice{
+    margin: 0;
+    padding: var(--sp-3) var(--sp-4);
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    background: var(--surface-2);
+    font-family: var(--font-sans);
+    font-size: var(--text-sm);
+    line-height: 1.9;
+    color: var(--text-secondary);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  /* 结果面板里的小节标题（材料清单 / 待办 / 建议 / 用到的信息）。
+     这里刻意不做彩色左条：状态已经由外层 .result 的整块底色表达，
+     小节标题只负责回答"这一段是什么"，不该再抢一次注意力。 */
+  .subhd{
+    display: flex; align-items: baseline; gap: var(--sp-2); flex-wrap: wrap;
+    margin: var(--sp-5) 0 var(--sp-2);
+    font-size: var(--text-sm); font-weight: 600; color: var(--text);
+  }
+
+  /* 政策依据是 7 列，桌面端必须够宽才不被压扁成一条细缝。
+     注意 min-width 只保证"整张表够宽"，列之间仍会自动分配 ——
+     390px 下首列会被压到 40px 左右，政策名竖排成"国/家/奖/学/金"
+     （v2 在 kb.html 的 390px 截图里实测过这个现象），所以首列和
+     条件列还要各自给一个最小宽度。 */
+  #policyTable{ min-width: 980px; }
+  #policyTable td:first-child{ min-width: 150px; }
+  #policyTable td.cond{ min-width: 240px; }
+</style>
+</head>
+<body>
+
+<div class="shell">
+  <aside class="nav"></aside>
+
+  <main class="page">
+    <div class="pagehead">
+      <h1>资助资格判定</h1>
+      <p>填写已知条件，查看可申请的项目、待补信息和政策出处。</p>
+    </div>
+
+    <!-- 页面级提示条：由 App.banner 写入。空字符串时靠 base.css 的
+         .banner:empty 自动隐藏，所以不用手动加 hidden 类。 -->
+    <div class="banner" id="banner"></div>
+
+    <!-- 常驻说明。v2 时这是一整块橙色警告，占掉首屏三分之一；
+         v3 降级成蓝色提示条 —— 它只是"边界声明"，不是错误，
+         用告警色会让人以为出事了。 -->
+    <div class="banner info">
+      <span>
+        <b>资格初判</b>：按公开政策条款计算，用来减少"反复跑办公室问"的次数。
+        最终认定以学校学生资助管理中心为准 —— 每条结论都带政策出处，
+        见页面下方「政策依据」。
+      </span>
+    </div>
+
+    <div class="cols">
+      <!-- ============ 左栏：输入 ============
+           表单不写死：按 GET /api/profile_fields 的字段定义动态生成。
+           后端加一个字段（比如"是否有校内勤工助学岗位"）前端一行都不用改。 -->
+      <div class="col">
+        <div class="panel">
+          <h2>
+            我的情况
+            <span class="hint">至少填两项才算得出来；不确定的留空，系统会告诉你缺什么</span>
+          </h2>
+          <div class="bd">
+            <form class="stack" id="form" onsubmit="return false">
+              <!-- 字段加载前的骨架：有占位比空白面板让人安心 -->
+              <div class="f wide"><label><span class="skel w40"></span></label></div>
+              <div class="f wide"><label><span class="skel w60"></span></label></div>
+              <div class="f wide"><label><span class="skel w40"></span></label></div>
+            </form>
+
+            <div class="formbar mt-4">
+              <button class="btn primary" id="run" type="button">算一算我能申请哪些</button>
+              <button class="btn" id="demo" type="button">填入示例</button>
+              <button class="btn ghost" id="clear" type="button">清空</button>
+              <span class="grow"></span>
+              <span class="hint" id="state"></span>
+            </div>
+
+            <div class="hint mt-3">
+              「填入示例」会填一组<b>故意不完美</b>的数据，一次就能看到三种结论同时出现。
+              想看互斥提醒：把成绩排名改成 8、学年平均成绩改成 82，再算一次。
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ============ 右栏：结果 ============
+           v1 这里初始是纯空白，学生点之前完全不知道该期待什么。
+           现在首屏就把"会给你三个数字"讲清楚，并说明各自意味着什么。 -->
+      <div class="col wide">
+        <div class="panel">
+          <h2>
+            判定结果
+            <span class="grow"></span>
+            <span class="hint" id="resultHint">提交后在这里显示</span>
+          </h2>
+          <div class="bd" id="result" aria-live="polite">
+            <div class="stack-3">
+              <p class="hint">
+                左边填几项（例如年级 2、学年平均成绩 82、已通过困难认定选「是」），
+                再点「算一算」，这里会给出三个数字：
+              </p>
+              <dl class="kvlist">
+                <dt><span class="badge ok">可以申请</span></dt>
+                <dd>条件全部满足，直接照着材料清单准备</dd>
+                <dt><span class="badge bad">暂不符合</span></dt>
+                <dd>差哪一条会写清楚，补上差距下次就能过</dd>
+                <dt><span class="badge warn">待补充信息</span></dt>
+                <dd>缺字段判不了，把那一项填上就会重算</dd>
+              </dl>
+              <p class="hint">
+                判定依据是下方「政策依据」那张表里的条件。结论不会编造，
+                也不会替你做决定 —— 最终认定权在学校。
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <!-- 方法论跟着结果走，不单独铺在页面最下方：
+             左栏是 10 个字段的长表单（约 1400px），右栏若只有"初始说明"
+             这一块（约 350px），首屏右侧会空出近千像素的空白，
+             看起来像页面没加载完。把解释区放进右栏，两列的视觉重量才对得上；
+             判定后结果会变长，这段自然被推到更下方，也不碍事。 -->
+        <div class="panel">
+          <h2>这个结论怎么来的</h2>
+          <div class="bd">
+            <dl class="kvlist">
+              <dt>计算方式</dt>
+              <dd>政策规则引擎（<span class="mono">policy_rules.py</span>）逐条比对条件，不使用大模型做判定</dd>
+              <dt>为什么不用大模型</dt>
+              <dd>资格结论必须可复现、可评估、可追责；大模型只负责把结论讲成人话</dd>
+              <dt>互斥检查</dt>
+              <dd>例如国家奖学金与国家励志奖学金，同一学年不可同时获得</dd>
+              <dt>留痕</dt>
+              <dd>判定记录写入 <span class="mono">decisions</span> 表，画像数值掩码后保存（合规审计用）</dd>
+            </dl>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ============ 政策依据 ============
+         7 列；桌面端靠本页的 #policyTable{min-width} 保证不被压扁，
+         窄屏由 app.js 自动套 .table-wrap 横向滚动、够宽时还会改成卡片。 -->
+    <div class="panel">
+      <h2>
+        政策依据
+        <span class="hint">判定用的就是这张表（来自数据库 policies 表）</span>
+        <span class="grow"></span>
+        <span class="hint" id="policyInfo">—</span>
+      </h2>
+      <div class="bd tight">
+        <table class="data" id="policyTable">
+          <thead>
+            <tr>
+              <th>政策</th>
+              <th>类别</th>
+              <th>金额/标准</th>
+              <th>申请条件</th>
+              <th>材料</th>
+              <th>截止</th>
+              <th>政策出处</th>
+            </tr>
+          </thead>
+          <tbody id="policyRows">
+            <tr><td class="empty" colspan="7">加载中…</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="foot">
+      判定结果仅供参考；政策条款与截止时间以学校正式发文为准。
+      本页不保存你的原始输入，留痕只写入掩码后的画像。
+    </div>
+  </main>
+</div>
+
+<script src="assets/app.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const banner = $('banner');
+const resultBox = $('result');
+
+let FIELDS = [];        // /api/profile_fields 的字段定义
+let LABELS = {};        // field -> 中文名（渲染政策条件与"本次用到的信息"时用）
+let POLICIES = [];      // /api/policies 的政策数组
+let POLICY_BY_ID = {};  // policy_id -> 政策对象（把互斥里的 "P2" 映射成政策名）
+
+// 兜底标签：万一 /api/policies 没带 field_labels，也不至于在界面上露出
+// grade / gpa_rank_pct 这种英文裸键名（学生看不懂，评委看着也掉分）
+const LABELS_FALLBACK = {
+  grade: '年级',
+  gpa: '平均学分绩点',
+  gpa_rank_pct: '成绩排名（百分位）',
+  avg_score: '学年平均成绩',
+  discipline: '违纪记录',
+  poverty_certified: '家庭经济困难认定',
+  failed_courses: '不及格课程门数',
+  credits_ok: '学分是否修满',
+  defense_ok: '毕业设计（论文）答辩是否通过',
+  transfer_quota: '转入专业是否有接收名额',
+};
+
+/* ==================== 一、动态表单 ==================== */
+
+// 按字段类型给控件。bool 用"未填 / 是 / 否"三态下拉 —— 为什么要三态：
+// 布尔字段如果只有是/否，用户不填就会被当成"否"，直接判错；
+// 空字符串代表"没填"，后端才知道该说"待确认"而不是"不符合"。
+function fieldControl(f) {
+  const key = App.esc(f.key);
+  if (f.type === 'bool') {
+    return '<select id="pf_' + key + '" data-k="' + key + '" data-t="bool">' +
+      '<option value="">未填</option>' +
+      '<option value="true">是</option>' +
+      '<option value="false">否</option>' +
+      '</select>';
+  }
+  const ph = (f.example === undefined || f.example === null) ? '' : String(f.example);
+  // 数字字段用 inputmode=decimal 让手机弹数字键盘（学生多数在手机上看这页）
+  const mode = (f.type === 'int' || f.type === 'float') ? 'decimal' : 'text';
+  return '<input type="text" id="pf_' + key + '" data-k="' + key + '" data-t="' + App.esc(f.type || 'str') + '"' +
+    ' placeholder="' + App.esc(ph) + '" autocomplete="off" inputmode="' + mode + '">';
+}
+
+// 字段说明优先用后端 hint（那是按政策口径写给学生的），没有才退回"示例：x"。
+// 注意 bool 字段的 example 是 true/false —— 直接拼出来会写"示例：true"，
+// 那是给程序看的，学生看不懂，所以这里翻译成"选「是」或「否」"。
+function fieldTip(f) {
+  if (f.hint) return f.hint;
+  if (f.example === undefined || f.example === null) return '';
+  if (f.type === 'bool') return '选「是」或「否」';
+  return '示例：' + String(f.example);
+}
+
+async function loadForm() {
+  try {
+    const d = await App.get('/api/profile_fields');
+    FIELDS = d.fields || [];
+    // 表单标签与政策条件标签同源，保证用户在表单里认的词和政策表里的词一致
+    FIELDS.forEach(f => { if (f.label) LABELS[f.key] = f.label; });
+
+    $('form').innerHTML = FIELDS.map(f =>
+      '<div class="f">' +
+        '<label for="pf_' + App.esc(f.key) + '">' + App.esc(f.label || f.key) + '</label>' +
+        fieldControl(f) +
+        (fieldTip(f) ? '<div class="tips">' + App.esc(fieldTip(f)) + '</div>' : '') +
+      '</div>').join('');
+  } catch (e) {
+    $('form').innerHTML = '<div class="err">字段加载失败：' + App.esc(e.message) + '</div>';
+  }
+}
+
+// 收集表单值。
+// 注意这里按字段声明的 type 转换，而不是像 v1 那样用 isNaN 猜：
+// 用 isNaN 猜会把"无"留在字符串、把"0"变成数字，语义随输入漂移，很难解释；
+// 显式按 type 走，判定结果才可复现（这页的全部价值就在可复现）。
+function collect() {
+  const p = {};
+  document.querySelectorAll('#form [data-k]').forEach(el => {
+    const raw = (el.value || '').trim();
+    if (raw === '') return;                 // 空 = 没填，交给后端判"缺信息"
+    const t = el.dataset.t || 'str';
+    if (t === 'bool') { p[el.dataset.k] = (raw === 'true'); return; }
+    if (t === 'int') {
+      const n = parseInt(raw, 10);
+      p[el.dataset.k] = isFinite(n) ? n : raw;   // 填错了也不丢，让后端照原样比较
+      return;
+    }
+    if (t === 'float') {
+      const n = Number(raw);
+      p[el.dataset.k] = isFinite(n) ? n : raw;
+      return;
+    }
+    // str 类型也可能是数字（"违纪记录"能填 0，也可能填"无"）
+    if (/^-?\d+(\.\d+)?$/.test(raw)) { p[el.dataset.k] = Number(raw); return; }
+    p[el.dataset.k] = raw;
+  });
+  return p;
+}
+
+// 一键填示例：故意留两项不满足，好让「可以申请 / 暂不符合 / 待补充」
+// 三种结论在一屏里同时出现（答辩讲解时省一轮操作）。
+const DEMO_PROFILE = {
+  grade: 2, gpa: 2.0, gpa_rank_pct: 15, avg_score: 78,
+  discipline: '无', poverty_certified: true, failed_courses: 0,
+};
+
+function fillExample() {
+  FIELDS.forEach(f => {
+    const el = document.querySelector('#form [data-k="' + f.key + '"]');
+    if (!el) return;
+    if (!(f.key in DEMO_PROFILE)) { el.value = ''; return; }
+    const v = DEMO_PROFILE[f.key];
+    el.value = (v === true) ? 'true' : (v === false) ? 'false' : String(v);
+  });
+  $('state').textContent = '已填入示例';
+  App.banner(banner, '', '');
+  // 填完只改 state 一行小字，用户低头看表单时容易错过，补一个 toast
+  App.toast('已填入一组示例数据', 'ok');
+}
+
+/* ==================== 二、政策依据表（[object Object] 就修在这里） ==================== */
+
+// exclusive_with 里存的是 policy_id（如 ["P2"]）。
+// 直接显示 "P2" 没人看得懂，所以先建 id → 政策名 的映射再翻译成中文。
+function exclChips(list) {
+  if (!Array.isArray(list) || !list.length) return '';
+  return list.map(id => {
+    const p = POLICY_BY_ID[id];
+    // 映射不到时保留原 id 并标注"未找到"，比静默丢掉更能暴露数据问题
+    const name = p ? p.name : id + '（未找到该政策）';
+    return '<div class="mt-2">' + App.chip('与「' + name + '」互斥', 'warn') + '</div>';
+  }).join('');
+}
+
+async function loadPolicies() {
+  try {
+    const d = await App.get('/api/policies');
+    POLICIES = d.policies || [];
+    // 后端把 field_labels 跟政策一起下发；用它覆盖兜底表（后端才是权威）
+    LABELS = Object.assign({}, LABELS_FALLBACK, d.field_labels || {}, LABELS);
+
+    POLICY_BY_ID = {};
+    POLICIES.forEach(p => { POLICY_BY_ID[p.policy_id] = p; });
+
+    $('policyInfo').textContent = '共 ' + POLICIES.length + ' 条';
+    if (!POLICIES.length) {
+      $('policyRows').innerHTML = App.emptyRow(7, '政策库为空（服务器上执行 python3 -m backend.cli seed 导入）');
+      return;
+    }
+    $('policyRows').innerHTML = POLICIES.map(p =>
+      '<tr>' +
+        '<td>' +
+          '<b>' + App.esc(p.name) + '</b>' +
+          // 这里刻意不显示 policy_id：学生看的是政策名，主键对他没意义；
+          // 互斥关系已经翻译成政策名，也不再需要 id 去对照。
+          exclChips(p.exclusive_with) +
+        '</td>' +
+        '<td>' + App.chip(p.category || '—', 'plain') + '</td>' +
+        '<td>' + App.esc(p.amount || '—') + '</td>' +
+        // ↓↓↓ 关键：conditions 是对象数组，必须交给 condUl 渲染；
+        //     v1 的 p.conditions.join('；') 就是 [object Object] 的来源。
+        '<td class="cond">' + App.condUl(p.conditions, LABELS) + '</td>' +
+        // materials 是纯字符串数组，用 joinList（顿号连接，不是 JSON）
+        '<td>' + App.esc(App.joinList(p.materials)) + '</td>' +
+        '<td>' + App.esc(p.deadline || '—') + '</td>' +
+        '<td class="hint">' + App.esc(p.source || '—') + '</td>' +
+      '</tr>').join('');
+  } catch (e) {
+    $('policyRows').innerHTML = App.emptyRow(7, '读取失败：' + e.message);
+  }
+}
+
+/* ==================== 三、判定结果 ==================== */
+
+// 一个结论分组。v3 用整块 .result 底色表达状态（绿=可以申请、红=暂不符合、
+// 橙=待补充），比 v2 的"3px 彩色左竖线"更容易一眼分类。
+// 空组不渲染 —— 没有内容的标题只会占地方。
+function groupBlock(title, kind, rows) {
+  if (!rows.length) return '';
+  return '<div class="result ' + kind + '">' +
+    '<div class="rt">' + App.esc(title) + '<span class="hint">　' + rows.length + ' 项</span></div>' +
+    '<ul>' + rows.map(item => {
+      const evidence = kind === 'ok' ? item.met : kind === 'bad' ? item.unmet : item.missing;
+      return '<li><strong>' + App.esc(item.name) + '</strong>' +
+        (evidence?.length ? '<div class="hint">' + App.esc(App.joinList(evidence)) + '</div>' : '') +
+        (item.source ? '<div class="hint">政策出处：' + App.esc(item.source) + '</div>' : '') + '</li>';
+    }).join('') + '</ul></div>';
+}
+
+function renderResult(d) {
+  const eligible = d.eligible || [];
+  const blocked = d.blocked || [];
+  const need = d.need_info || [];
+  let html = '';
+
+  // 先给三个数字（结论的"体量"）：扫一眼就知道该往下读哪一段
+  html += App.metricsBox([
+    ['可以申请', eligible.length, '项'],
+    ['暂不符合', blocked.length, '项'],
+    ['待补充信息', need.length, '项'],
+  ]);
+
+  const details = d.details || {};
+  const groups =
+    groupBlock('符合申请条件', 'ok', details.eligible || []) +
+    groupBlock('暂不符合', 'bad', details.blocked || []) +
+    groupBlock('还需补充信息', 'warn', details.need_info || []);
+  if (groups) html += '<div class="stack-3 mt-4">' + groups + '</div>';
+
+  // 互斥：只在两项都符合时才出现，是真正需要用户二选一的提醒
+  if ((d.conflicts || []).length) {
+    html += '<div class="result warn mt-4"><div class="rt">互斥提醒（同一学年不可同时获得）</div><ul>' +
+      d.conflicts.map(c =>
+        '<li><b>' + App.esc(c.a) + '</b> 与 <b>' + App.esc(c.b) + '</b> 只能选一项' +
+        (c.source ? '<span class="hint">（依据：' + App.esc(c.source) + '）</span>' : '') +
+        '</li>').join('') +
+      '</ul></div>';
+  }
+
+  // 材料清单：只列"可以申请"的。不符合的先别折腾用户去准备材料。
+  const mats = (details.eligible || []).filter(row => row.materials?.length)
+    .map(row => [row.name, row.materials]);
+  if (mats.length) {
+    html += '<div class="subhd">材料清单 <span class="hint">只列「可以申请」的政策</span></div>' +
+      '<table class="kv">' +
+      mats.map(([name, list]) =>
+        '<tr><td>' + App.esc(name) + '</td><td>' + App.esc(App.joinList(list)) + '</td></tr>').join('') +
+      '</table>';
+  }
+
+  // 时间线：后端已按截止月份排好序（month 字段），前端不要再排一遍
+  if ((d.timeline || []).length) {
+    html += '<div class="subhd">按截止时间排的待办 <span class="hint">后端已按月份排序</span></div>' +
+      '<table class="data">' +
+      '<thead><tr><th>事项</th><th class="num">月份</th><th>截止 / 办理方式</th></tr></thead><tbody>' +
+      d.timeline.map(x =>
+        '<tr><td>' + App.esc(x.name || '—') + '</td>' +
+        '<td class="num">' + (x.month ? App.esc(x.month) + ' 月' : '—') + '</td>' +
+        '<td>' + App.esc(x.deadline || '—') + '</td></tr>').join('') +
+      '</tbody></table>';
+  }
+
+  // 人话版建议：后端已经把"差哪一条""你目前是多少"都写进正文了，
+  // 原样保留换行（所以用 <pre class="advice">），不再二次加工。
+  if (d.answer) {
+    html += '<div class="subhd">给你的建议（人话版）</div>' +
+      '<pre class="advice">' + App.esc(d.answer) + '</pre>';
+  }
+
+  // 本次用到的信息：数值后端已掩码成 *，让用户知道系统到底拿了哪些信息去算
+  const used = d.profile_used || {};
+  const usedKeys = Object.keys(used);
+  if (usedKeys.length) {
+    html += '<div class="subhd">本次用到的信息 <span class="hint">数值已掩码（合规要求）</span></div>' +
+      '<table class="kv">' +
+      usedKeys.map(k =>
+        '<tr><td>' + App.esc(LABELS[k] || k) + '</td>' +
+        '<td class="num-t">' + App.esc(App.fmtValue(used[k])) + '</td></tr>').join('') +
+      '</table>';
+  }
+
+  html += '<p class="hint mt-4">以上为当前规则库的预判，申请条件与截止时间以学校正式通知为准。</p>';
+
+  html += '<div class="hint mt-2">' + App.esc(d['留痕'] || '') +
+    (d.decision_id ? '　决策记录号 <span class="mono">' + App.esc(d.decision_id) + '</span>' : '') +
+    '</div>';
+
+  resultBox.innerHTML = html;
+  $('resultHint').textContent = '计算完成 · ' +
+    new Date().toLocaleTimeString('zh-CN', { hour12: false });
+}
+
+/* ==================== 四、动作 ==================== */
+
+async function run() {
+  const profile = collect();
+  if (!Object.keys(profile).length) {
+    App.banner(banner, 'warn', '至少填写一项，系统会显示仍需补充的条件。');
+    return;
+  }
+  const btn = $('run');
+  App.setBusy(btn, true, '计算中…');
+  $('state').textContent = '计算中…';
+  App.banner(banner, '', '');
+  try {
+    const d = await App.post('/api/decision', { profile: profile });
+    renderResult(d);
+    $('state').textContent = '完成 · 记录号 ' + (d.decision_id || '—');
+  } catch (e) {
+    App.banner(banner, 'bad', '计算失败：' + e.message);
+    $('state').textContent = '失败';
+  } finally {
+    App.setBusy(btn, false);
+  }
+}
+
+function clearAll() {
+  document.querySelectorAll('#form [data-k]').forEach(el => { el.value = ''; });
+  resultBox.innerHTML = '<div class="hint">已清空。重新填几项再算。</div>';
+  $('resultHint').textContent = '提交后在这里显示';
+  $('state').textContent = '';
+  App.banner(banner, '', '');
+}
+
+/* ==================== 五、绑定与启动 ==================== */
+
+$('run').onclick = run;
+$('demo').onclick = fillExample;
+$('clear').onclick = clearAll;
+
+// 表单里回车即算：学生填完最后一项习惯直接回车，不该逼他去摸鼠标。
+// isComposing 判断是为了中文输入法——拼音候选框里按回车不能触发计算。
+$('form').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); run(); }
+});
+
+// 先绑事件（这些元素是静态 HTML，用户随时可能点到），再走异步骨架：
+// renderShell 内部要 await /api/me，不等它就去拉业务数据会有竞态；
+// 本页虽然不看身份，也统一成"先 await 骨架、再渲染业务"。
+(async () => {
+  await App.renderShell('decide.html');
+  loadForm();
+  loadPolicies();
+})();
+</script>
+</body>
+</html>

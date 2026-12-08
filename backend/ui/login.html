@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>登录 · 校园办事通</title>
+<link rel="icon" type="image/png" sizes="64x64" href="/assets/campus-favicon.png">
+<link rel="stylesheet" href="assets/base.css">
+<script>
+/* 主题必须在这里（<head>，body 之前）就落地：
+   浏览器已经解析到 body 时再改 data-theme，深色模式用户会看到一瞬白底。
+   键名/取值与 assets/app.js 保持一致，两个页面共享同一份偏好。
+   try/catch 是因为 Safari 隐私模式下 localStorage 可能直接抛异常。 */
+(function () {
+  var THEMES = ['auto', 'light', 'dark'];
+  var mode = 'auto';
+  try {
+    var saved = localStorage.getItem('campus-theme');
+    if (THEMES.indexOf(saved) >= 0) mode = saved;
+  } catch (e) { /* 读不到就按 auto 走 */ }
+  if (mode === 'light' || mode === 'dark') {
+    document.documentElement.setAttribute('data-theme', mode);
+  } else {
+    document.documentElement.removeAttribute('data-theme');
+  }
+})();
+</script>
+<style>
+  body{
+    display: grid;
+    min-height: 100vh;
+    min-height: 100dvh;
+    align-items: center;
+    background: radial-gradient(ellipse at 0 0, var(--primary-subtle), transparent 48%), var(--bg);
+  }
+  .auth-wrap{
+    display: grid;
+    grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
+    width: min(calc(100% - 40px), 1050px);
+    margin: 24px auto;
+    padding: 10px;
+    border: 1px solid var(--border);
+    border-radius: 26px;
+    background: var(--surface);
+    box-shadow: var(--shadow-xl);
+  }
+  .brand-col{
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    min-height: 463px;
+    padding: clamp(24px, 5vw, 58px);
+    border-radius: 19px;
+  }
+  .brand-mark{ display: block; width: 88px; height: auto; margin-bottom: 18px; }
+  .brand-col h1{ margin: 0; font-size: clamp(30px, 4vw, 44px); line-height: 1.2; letter-spacing: -.04em; }
+  .brand-col p{ margin-top: 8px; color: #d4e1ff; font-size: var(--text-base); }
+  .brand-links{
+    list-style: none;
+    display: grid;
+    gap: 10px;
+    padding: 18px 0 0;
+    margin: 20px 0 0;
+    border-top: 1px solid rgba(216, 231, 255, .28);
+    color: #edf4ff;
+  }
+  .brand-links li::before{ content: "✓"; display: inline-block; margin-right: 12px; color: #83f4bc; }
+  .auth-card{ align-self: center; padding: clamp(24px, 4vw, 54px); min-width: 0; }
+  .auth-head{ display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 22px; }
+  .auth-head h2{ font-size: 25px; line-height: 1.2; }
+  .auth-head p{ margin-top: 6px; color: var(--text-muted); font-size: var(--text-sm); }
+  .auth-card .f{ display: grid; gap: 7px; margin-bottom: 16px; }
+  .auth-card label{ font-size: var(--text-sm); color: var(--text-secondary); font-weight: 600; }
+  .auth-card .f input{ min-height: 46px; width: 100%; font-size: 16px; }
+  .auth-card .btn-block{ width: 100%; min-height: 46px; margin-top: 3px; font-size: var(--text-md); }
+  .auth-foot{
+    display: grid;
+    gap: 8px;
+    margin-top: 20px;
+    padding-top: 14px;
+    border-top: 1px solid var(--divider);
+    font-size: var(--text-xs);
+    color: var(--text-muted);
+  }
+  .auth-foot .svc{ display: flex; align-items: center; gap: 7px; }
+  .err-box{
+    margin-bottom: 14px;
+    padding: 8px 12px;
+    border: 1px solid var(--danger-border);
+    border-radius: var(--r-md);
+    background: var(--danger-subtle);
+    color: var(--danger);
+  }
+  .err-box:empty{ display: none; }
+  @media (max-width: 740px){
+    .auth-wrap{ grid-template-columns: minmax(0, 1fr); width: min(calc(100% - 24px), 460px); margin: 14px auto; border-radius: 19px; padding: 7px; }
+    .brand-col{ display: flex; flex-direction: row; align-items: center; justify-content: flex-start; gap: 12px; min-height: 112px; padding: 16px; border-radius: 14px; }
+    .brand-col h1{ font-size: 25px; }
+    .brand-mark{ width: 60px; flex: 0 0 auto; margin: 0; }
+    .brand-links{ display: none; }
+    .auth-card{ padding: 20px 16px; }
+  }
+</style>
+</head>
+<body>
+
+<main class="auth-wrap">
+  <section class="brand-col brand-surface" aria-labelledby="campusName">
+    <img class="brand-mark" src="/assets/campus-logo.png" width="384" height="384" alt="">
+    <div>
+      <h1 id="campusName">校园办事通</h1>
+      <p>广州城建职业学院</p>
+      <ul class="brand-links">
+        <li>查询校园政策与办事流程</li>
+        <li>核对资助申请条件与材料</li>
+        <li>提交设施报修并跟进工单</li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="auth-card" aria-labelledby="loginTitle">
+    <div class="auth-head">
+      <div>
+        <h2 id="loginTitle">登录</h2>
+        <p>请使用学号或后勤工号登录。</p>
+      </div>
+      <button class="iconbtn" id="themeBtn" type="button" aria-label="切换外观">◐</button>
+    </div>
+
+    <div class="err-box" id="err" role="alert"></div>
+    <form id="form">
+      <div class="f">
+        <label for="uid">账号</label>
+        <input type="text" id="uid" placeholder="学号 / 工号" autocomplete="username" spellcheck="false" required>
+      </div>
+      <div class="f">
+        <label for="pwd">密码</label>
+        <input type="password" id="pwd" placeholder="请输入密码" autocomplete="current-password" required>
+      </div>
+      <button class="btn primary btn-block" id="submit" type="submit">登录</button>
+    </form>
+
+    <div class="auth-foot">
+      <p>忘记密码时，请联系管理员重置。登录会留下安全审计记录。</p>
+      <div class="svc">
+        <span class="dot" id="svcDot" aria-hidden="true"></span>
+        <span id="svcState" role="status">正在检查服务状态…</span>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+/* 登录页不用公共骨架 app.js（那一套会画顶栏和导航，登录页没有这些东西），
+   只复用 base.css 的样式令牌，保持与其它页同一套观感。
+   外观切换按钮因此在这里自己实现，但键名/取值与 app.js 完全一致
+   （'campus-theme' + auto | light | dark）。 */
+const $ = (id) => document.getElementById(id);
+const errBox = $('err');
+const submitBtn = $('submit');
+
+/* ---------- 外观切换（与 assets/app.js 同一套语义） ---------- */
+const THEME_KEY = 'campus-theme';
+const THEMES = ['auto', 'light', 'dark'];
+const THEME_LABEL = { auto: '跟随系统', light: '浅色', dark: '深色' };
+const THEME_ICON = { auto: '◐', light: '☀', dark: '☾' };
+
+const themeBtn = $('themeBtn');
+let themeMode = 'auto';
+
+function paintThemeBtn() {
+  themeBtn.textContent = THEME_ICON[themeMode];
+  themeBtn.title = '外观：' + THEME_LABEL[themeMode] + '（点击切换）';
+  themeBtn.setAttribute('aria-label', '外观：' + THEME_LABEL[themeMode]);
+}
+
+function applyTheme(mode) {
+  themeMode = mode;
+  const root = document.documentElement;
+  // auto 要 removeAttribute 而不是设成 "auto"：base.css 里
+  // :root:not([data-theme="light"]):not([data-theme="dark"]) 那条媒体查询
+  // 才是"跟随系统"的生效条件，留一个 data-theme="auto" 会把它挡住。
+  if (mode === 'light' || mode === 'dark') root.setAttribute('data-theme', mode);
+  else root.removeAttribute('data-theme');
+  try { localStorage.setItem(THEME_KEY, mode); } catch (e) { /* 隐私模式下忽略 */ }
+  paintThemeBtn();
+}
+
+// <head> 里已经把 data-theme 设好了，这里只是把内存里的 mode 和按钮补上
+try {
+  const saved = localStorage.getItem(THEME_KEY);
+  themeMode = THEMES.indexOf(saved) >= 0 ? saved : 'auto';
+} catch (e) { themeMode = 'auto'; }
+paintThemeBtn();
+
+themeBtn.onclick = () => {
+  applyTheme(THEMES[(THEMES.indexOf(themeMode) + 1) % THEMES.length]);
+};
+
+/* ---------- 登录 ---------- */
+
+// 页面被服务端重定向过来时带着 ?next=，登录成功后要回到原来想去的页面
+function nextTarget() {
+  const raw = new URLSearchParams(location.search).get('next') || '/';
+  // 只接受站内相对路径：避免被构造成跳去站外（开放重定向）
+  //   '/'      → 站内根，OK
+  //   '//evil' → 协议相对 URL，会被浏览器当成外站，必须挡掉
+  // 另外挡掉反斜杠变体（某些浏览器把 /\evil 也解析成 //evil）
+  if (!raw.startsWith('/') || raw.startsWith('//') || raw.startsWith('/\\')) return '/';
+  return raw;
+}
+
+function showErr(msg) {
+  errBox.textContent = msg || '';
+}
+
+// 按钮忙态：自己存一份原文案，失败时能原样复原（app.js 的 setBusy 是这个思路，
+// 但这一页不加载 app.js，所以只在本地实现最小版本）
+function setBusy(busy, text) {
+  if (busy) {
+    submitBtn.dataset.label = submitBtn.dataset.label || submitBtn.textContent;
+    submitBtn.disabled = true;
+    submitBtn.innerHTML = '<span class="spin"></span>' + text;
+  } else {
+    submitBtn.disabled = false;
+    submitBtn.textContent = submitBtn.dataset.label || '登 录';
+  }
+}
+
+async function doLogin() {
+  const uid = $('uid').value.trim();
+  const pwd = $('pwd').value;
+  if (!uid || !pwd) { showErr('请输入账号和密码'); return; }
+
+  setBusy(true, '登录中…');
+  showErr('');
+  try {
+    const r = await fetch('/api/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ user_id: uid, password: pwd })
+    });
+    // 服务端出错时也可能返回 200 + {"error": ...}，所以两个都判
+    let data = {};
+    try { data = await r.json(); } catch (e) { data = {}; }
+    if (!r.ok || data.error) {
+      showErr(data.error || ('登录失败（HTTP ' + r.status + '）'));
+      $('pwd').value = '';                 // 失败就清掉密码框，别让它留在页面上
+      $('pwd').focus();
+      setBusy(false);
+      return;
+    }
+    // 成功：服务端已经下发了会话 Cookie，直接跳走。
+    // 按钮保持 disabled 且显示"正在进入"，防止跳转前被再点一次。
+    setBusy(true, '正在进入…');
+    location.href = nextTarget();
+  } catch (e) {
+    showErr('请求失败：' + e.message + '（服务没起或网络不通）');
+    setBusy(false);
+  }
+}
+
+// 用表单的 submit 事件而不是按钮的 onclick：
+// 这样浏览器自带的回车提交、以及以后加 <input> 都不会漏掉登录动作。
+$('form').addEventListener('submit', (e) => { e.preventDefault(); doLogin(); });
+
+// 账号框回车：先跳到密码框（v1 的交互，别改 —— 账号框回车直接登录会让人
+// 在还没输密码时就触发一次必然失败的请求）
+$('uid').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { e.preventDefault(); $('pwd').focus(); }
+});
+// 密码框回车直接登录
+$('pwd').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { e.preventDefault(); doLogin(); }
+});
+
+/* ---------- 页脚服务状态 ----------
+   既证明"后端活着"，也顺便告诉用户服务挂在哪个存储后端（排查时有用）。
+   失败不弹错误、不阻塞登录：后端真挂了，用户点登录自然会看到请求失败。
+   圆点用 base.css 的 .dot.up / .dot.down，与顶栏的健康指示同一套视觉语言。 */
+(async () => {
+  const dot = $('svcDot');
+  try {
+    const r = await fetch('/api/health');
+    const h = await r.json();
+    const when = h['时间'] || '';
+    const backend = h['存储后端'] || '';
+    dot.className = 'dot up';
+    $('svcState').textContent = '服务正常'
+      + (backend ? '（存储：' + backend + '）' : '')
+      + (when ? '　' + when : '');
+  } catch (e) {
+    dot.className = 'dot down';
+    $('svcState').textContent = '无法连接后端，请联系管理员';
+  }
+})();
+</script>
+</body>
+</html>

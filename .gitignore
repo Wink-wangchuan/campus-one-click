@@ -1,0 +1,24 @@
+# 运行时与私密文件：不进代码库、不打包提交
+__pycache__/
+*.py[cod]
+*.bak-*
+.env
+keys/
+*.cred
+
+# 数据库（含账号、密码哈希、工单、观测与个人数据）
+data/campus.db
+data/campus.db-*
+data/campus.db-wal
+data/campus.db-shm
+
+# 上传照片（含宿舍内部画面，按账号隔离）
+data/uploads/
+
+# 运行产生的演示日志
+data/traces.jsonl
+data/traces.jsonl.bak-*
+data/tickets.jsonl
+
+# 初始账号明文密码
+初始账号.txt
