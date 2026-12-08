@@ -1,0 +1,112 @@
+{
+  "_说明": "资助与办事资格政策规则库（结构化）。每条政策 = 一组可判定的条件 + 材料清单 + 截止时间 + 官方出处。这是决策子智能体'能算'的基础数据。口径来自学校官方文件，改动请以官方最新通知为准。",
+  "field_labels": {
+    "grade": "年级",
+    "gpa": "平均学分绩点",
+    "gpa_rank_pct": "成绩排名（百分位，越小越好）",
+    "avg_score": "学年平均成绩",
+    "discipline": "违纪记录",
+    "poverty_certified": "家庭经济困难认定",
+    "failed_courses": "不及格课程门数",
+    "credits_ok": "学分是否修满",
+    "defense_ok": "毕业设计（论文）答辩是否通过",
+    "transfer_quota": "转入专业是否有接收名额"
+  },
+  "policies": [
+    {
+      "id": "P1",
+      "name": "国家奖学金",
+      "amount": "8000 元/年",
+      "category": "资助",
+      "conditions": [
+        {"field": "grade", "op": ">=", "value": 2, "desc": "二年级以上（含二年级）"},
+        {"field": "gpa_rank_pct", "op": "<=", "value": 10, "desc": "学习成绩排名与综合考评排名均位于前 10%"},
+        {"field": "discipline", "op": "==", "value": "无", "desc": "无违纪记录"}
+      ],
+      "materials": ["申请表", "成绩单", "获奖证明"],
+      "deadline": "每年 9 月 10 日前提交至学院学生工作办公室",
+      "deadline_month": 9,
+      "exclusive_with": ["P2"],
+      "source": "《学生工作处奖助与事务指南》一、国家奖学金"
+    },
+    {
+      "id": "P2",
+      "name": "国家励志奖学金",
+      "amount": "5000 元/年",
+      "category": "资助",
+      "conditions": [
+        {"field": "grade", "op": ">=", "value": 2, "desc": "二年级以上（含二年级）"},
+        {"field": "avg_score", "op": ">=", "value": 80, "desc": "学年平均成绩不低于 80 分"},
+        {"field": "failed_courses", "op": "==", "value": 0, "desc": "无不及格课程"},
+        {"field": "poverty_certified", "op": "==", "value": true, "desc": "已通过家庭经济困难认定"}
+      ],
+      "materials": ["申请表", "成绩单", "家庭经济困难认定证明"],
+      "deadline": "每年 9 月，与国家奖学金同步评审",
+      "deadline_month": 9,
+      "exclusive_with": ["P1"],
+      "source": "《学生工作处奖助与事务指南》二、国家励志奖学金"
+    },
+    {
+      "id": "P3",
+      "name": "国家助学金",
+      "amount": "一等 4500 元/年｜二等 3300 元/年｜三等 2000 元/年",
+      "category": "资助",
+      "conditions": [
+        {"field": "poverty_certified", "op": "==", "value": true, "desc": "已通过家庭经济困难认定"},
+        {"field": "discipline", "op": "==", "value": "无", "desc": "在校表现良好（无违纪）"}
+      ],
+      "materials": ["申请表", "家庭经济困难认定证明"],
+      "deadline": "每年 9 月申请，10 月公示，逾期不再补报",
+      "deadline_month": 9,
+      "exclusive_with": [],
+      "source": "《学生工作处奖助与事务指南》三、国家助学金"
+    },
+    {
+      "id": "P4",
+      "name": "生源地信用助学贷款",
+      "amount": "每年最高 16000 元",
+      "category": "资助",
+      "conditions": [
+        {"field": "poverty_certified", "op": "==", "value": true, "desc": "家庭经济困难（在户籍所在地办理）"}
+      ],
+      "materials": ["录取通知书", "身份证", "户口簿", "共同借款人（首次办理需一同前往）"],
+      "deadline": "每年暑期在户籍所在地县级学生资助管理中心办理",
+      "deadline_month": 7,
+      "exclusive_with": [],
+      "source": "《学生工作处奖助与事务指南》四、生源地助学贷款"
+    },
+    {
+      "id": "P5",
+      "name": "转专业资格",
+      "amount": "—",
+      "category": "办事",
+      "conditions": [
+        {"field": "gpa", "op": ">=", "value": 2.5, "desc": "第一学期平均学分绩点不低于 2.5"},
+        {"field": "discipline", "op": "==", "value": "无", "desc": "无违纪记录"},
+        {"field": "transfer_quota", "op": "==", "value": true, "desc": "转入专业有接收名额"}
+      ],
+      "materials": ["转专业申请表", "成绩单"],
+      "deadline": "大一第二学期第 4 至第 6 周受理，第 10 周公示",
+      "deadline_month": 3,
+      "exclusive_with": [],
+      "source": "《教务处办事指南》四、学籍与转专业"
+    },
+    {
+      "id": "P6",
+      "name": "毕业资格审核",
+      "amount": "—",
+      "category": "办事",
+      "conditions": [
+        {"field": "credits_ok", "op": "==", "value": true, "desc": "修满专业人才培养方案规定学分"},
+        {"field": "failed_courses", "op": "==", "value": 0, "desc": "无未通过课程"},
+        {"field": "defense_ok", "op": "==", "value": true, "desc": "通过毕业设计（论文）答辩"},
+        {"field": "discipline", "op": "==", "value": "无", "desc": "无未解除的纪律处分"}
+      ],
+      "materials": ["毕业资格审核表"],
+      "deadline": "第 6 学期第 12 周启动审核",
+      "deadline_month": 11,
+      "exclusive_with": [],
+      "source": "《教务处办事指南》五、毕业资格审核"
+    }
+  ]
+}

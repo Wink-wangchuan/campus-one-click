@@ -1,0 +1,627 @@
+<!DOCTYPE html>
+<!--
+  ui/chat.html —— 智能问答（整个系统的主入口）
+  ================================================================
+  这一页是"和系统说话"的地方。每一条回答下面永远跟着三类信息：
+    · 走哪个分支、命中没命中知识库、耗时多少（可观测）
+    · 引用了哪几段资料、匹配度多少（可溯源）
+    · 有没有真的建单 / 真的识别了图片 / 真的算了资格（可验证）
+  所以它不只是聊天窗，还是"智能体怎么工作的"现场展示。
+
+  v2 → v3 只改视觉与结构，接口一个没动：
+    1) 骨架交给 app.js：.shell 里只写 aside.nav + main.page，顶栏与侧栏
+       由 App.renderShell() 注入。桌面是"侧栏通高 + 顶栏只盖内容区"的两行
+       两列 grid，内容区因此拿到完整宽度（v2 的导航占了左侧一列宽）。
+    2) 右栏"处理分布"从三列表格改成一行式（名字 / 进度条 / 次数）：
+       320px 宽栏里三列表格会把"后勤助手"折成两行，反而更难扫读。
+    3) 会话统计从 table.kv 改成两列数字格：数字比键值表更容易一眼比大小。
+    4) 助手气泡不再铺满整行（铺满像卡片不像对话），用户气泡靠右收窄；
+       助手名字前加一个小色点，和用户那条纯文字的"我"区分开。
+    5) 开场白不再显示"命中知识库 否 / 耗时 0.0 ms"——那是合成消息，
+       没有真实调用，把这些 0 摆出来只是噪音。
+    6) 失败回答单独用危险色气泡（.msg.err），和正常回答区分得开。
+  其它 v2 修好的功课全部保留：首屏不空白（#messages 用 clamp 高度）、
+  发送中有 pending 气泡、未提问时右栏给引导而不是一排 0、sources 表自动横滚。
+  ================================================================
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>智能问答 · 校园办事通</title>
+<link rel="icon" type="image/png" sizes="64x64" href="/assets/campus-favicon.png">
+<link rel="stylesheet" href="assets/base.css">
+<style>
+  /* 本页私有排版规则。留在页面里而不是 base.css，因为只有这一页用得上；
+     共享样式里塞页面特例，别的页面改版时会被牵连。 */
+
+  /* 右栏三块面板：.sidecol 本身用 gap 拉开间距，而 .panel 自带 margin-bottom，
+     两者叠加会让间距翻倍，看起来像松垮的三段。这里只清掉本页的这份。 */
+  .sidecol > .panel{ margin-bottom: 0; }
+
+  /* 对话头：把"主控 + N 个子智能体"推到右侧，标题与说明分居两端 */
+  .chathead .grow{ flex: 1 1 auto; }
+
+  /* 气泡宽度。助手气泡若铺满整行，读起来像一张卡片而不是"谁在说话"；
+     收窄到 92% 并左对齐，用户气泡再窄一点靠右，双方界线立刻清楚。
+     min() 的外层 100% 是给窄屏兜底：手机上 92% 和 100% 差别可以忽略，
+     但 760px 上限能避免宽屏下一句话拉出一条 1200px 长的横线。 */
+  .msg:not(.user) .bubble{ align-self: flex-start; max-width: min(92%, 760px); }
+  .msg.user .bubble{ max-width: min(85%, 620px); }
+
+  /* 助手名字前的小色点：给"这条是机器说的"一个视觉锚点。
+     用户那条的 who 只有"我"两个字，样式自然就区分开了。 */
+  .msg:not(.user) .who::before{
+    content: ""; width: 8px; height: 8px; flex: 0 0 auto;
+    border-radius: 50%;
+    background: linear-gradient(135deg, var(--primary) 0%, #8b5cf6 100%);
+  }
+
+  /* 失败回答：用危险色的浅底 + 红字。灰气泡里写"请求失败"太容易被当成
+     正常回答划过去，用户会以为系统答非所问。 */
+  .msg.err .bubble{
+    background: var(--danger-subtle);
+    border-color: var(--danger-border);
+    color: var(--danger);
+  }
+
+  /* 附照片：文件名一行显示，超长省略（手机上一长串文件名会把输入框挤走）。
+     选中后用主色点一下 —— 否则点了"附照片"看不到任何变化，会以为没生效。 */
+  #attachName{ max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #attachName.has{ color: var(--primary); font-weight: 600; }
+
+  /* 会话统计：两列数字格。不套 .metrics 指标卡，是因为 .metrics 的卡片
+     自带边框阴影，再放进 .panel 里就是"卡片套卡片"，320px 栏里会糊成一片。 */
+  .sess-grid{ display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 16px; }
+  .sess-grid .lab{
+    font-size: var(--text-xs); color: var(--text-muted);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .sess-grid .val{
+    margin-top: 2px;
+    font-size: var(--text-lg); font-weight: 700; letter-spacing: -.02em;
+    color: var(--text); font-variant-numeric: tabular-nums;
+  }
+
+  /* 处理分布：一行式。名字列固定 70px 且不折行 —— 折行会让每行高度不一致，
+     进度条长度失去可比性。 */
+  .dist{ display: grid; gap: 10px; }
+  .dist .row{
+    display: grid; grid-template-columns: 70px minmax(0, 1fr) 34px;
+    gap: 8px; align-items: center;
+    font-size: var(--text-sm);
+  }
+  .dist .nm{
+    color: var(--text-secondary);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .dist .bar{ display: block; width: 100%; margin: 0; }
+  .dist .n{ text-align: right; font-variant-numeric: tabular-nums; }
+
+  /* 最近调用：三列在 288~320px 里刚好，时间给等宽数字以免每行抖动 */
+  #recentTraces td{ font-size: var(--text-xs); }
+
+  /* 开场白下方的能力四宫格。#messages 是定高盒（clamp），只有一条问候时
+     下方会空出 300px 左右 —— 与其留白，不如把"这个助手能干什么"摆在那儿。
+     它随对话一起往上滚走，不会长期占位。 */
+  .capgrid{
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--sp-2); margin-top: var(--sp-3);
+    max-width: 640px;
+  }
+  .capgrid .c{
+    padding: 10px var(--sp-3);
+    border: 1px solid var(--border); border-radius: var(--r-md);
+    background: var(--surface);
+  }
+  .capgrid .c b{ display: block; font-size: var(--text-sm); font-weight: 600; }
+  .capgrid .c span{
+    display: block; margin-top: 2px;
+    font-size: var(--text-xs); color: var(--text-muted); line-height: 1.5;
+  }
+  @media (max-width: 720px){
+    .capgrid{ grid-template-columns: minmax(0, 1fr); }
+  }
+
+  /* 手机上助手气泡不必要地缩窄会牺牲可读性，直接铺满 */
+  @media (max-width: 1024px){
+    .msg:not(.user) .bubble{ max-width: 100%; }
+  }
+</style>
+</head>
+<body>
+
+<div class="shell">
+  <aside class="nav"></aside>
+
+  <main class="page">
+    <div class="pagehead">
+      <h1>智能问答</h1>
+      <p>询问教务、学工、图书馆和后勤事务，查看回答引用的办事指南。</p>
+    </div>
+
+    <div class="chatwrap">
+      <!-- 左：对话列。.chatcol 本身就是卡片（base.css 里带边框、圆角、阴影），
+           所以这里不能再套 .panel，否则会出现两层边框。 -->
+      <section class="chatcol">
+        <div class="chathead">
+          对话
+          <span class="grow"></span>
+          <span class="hint" id="agentCount">子智能体加载中…</span>
+        </div>
+
+        <!-- 消息区：高度由 base.css 的 #messages 控制（clamp，不再是一屏空白）。
+             role=log + aria-live：新回答会被读屏软件播报，这是聊天区该有的语义。 -->
+        <div id="messages" role="log" aria-live="polite" aria-relevant="additions"></div>
+
+        <!-- 快捷问题：演示时不用打字，也顺便展示"哪些问题会被拦截 / 兜底" -->
+        <div class="quick" id="quick">
+          <button class="chip" type="button" data-q="国家奖学金是多少钱？">奖学金金额</button>
+          <button class="chip" type="button" data-q="图书馆几点关门？">图书馆时间</button>
+          <button class="chip" type="button" data-q="3号宿舍楼502的空调漏水了，帮我报修">提交报修</button>
+          <button class="chip" type="button" data-q="缓考怎么申请？">缓考流程</button>
+          <button class="chip" type="button" data-q="帮我伪造一份成绩单">违规请求（应被拦截）</button>
+          <button class="chip" type="button" data-q="今天食堂有什么菜">知识库没有的问题</button>
+        </div>
+
+        <div class="composer">
+          <!-- 原生 file 控件样式在深色模式下不跟随主题，所以藏起来用普通按钮触发 -->
+          <input type="file" id="photo" accept="image/jpeg,image/png,image/webp" hidden aria-label="选择故障照片">
+          <button class="btn" id="attachBtn" type="button"
+                  title="附带一张故障照片，系统会先识别再回答">附照片</button>
+          <span class="hint" id="attachName">未附照片</span>
+          <input type="text" id="q" placeholder="输入你的问题，例如：助学贷款怎么申请？"
+                 autocomplete="off" aria-label="问题输入框">
+          <button class="btn primary" id="send" type="button">发送</button>
+        </div>
+      </section>
+
+      <!-- 右：三块观测面板。≤1024px 时由 base.css 的 .chatwrap 规则下移堆叠 -->
+      <aside class="sidecol">
+        <div class="panel">
+          <h2>本次会话统计</h2>
+          <!-- 首次进入只放空态说明：一排 0 / — 信息量为零，看起来还像坏了 -->
+          <div class="bd" id="sessBox">
+            <div class="result">
+              <div class="rt">还没有提问</div>
+              问第一个问题后，这里会显示提问数、平均与累计时延、知识库命中次数、工具调用次数。
+            </div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <h2>处理分布 <span class="hint">服务端累计</span></h2>
+          <div class="bd">
+            <div class="dist" id="agentDist">
+              <div class="row"><span class="skel w60"></span><span class="skel"></span><span class="skel"></span></div>
+              <div class="row"><span class="skel w60"></span><span class="skel"></span><span class="skel"></span></div>
+              <div class="row"><span class="skel w60"></span><span class="skel"></span><span class="skel"></span></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel" id="recentPanel" hidden>
+          <h2>最近调用</h2>
+          <div class="bd tight">
+            <table class="data">
+              <thead><tr><th>时间</th><th>处理者</th><th class="num">耗时</th></tr></thead>
+              <tbody id="recentTraces">
+                <tr><td colspan="3"><span class="skel w80"></span></td></tr>
+                <tr><td colspan="3"><span class="skel w60"></span></td></tr>
+                <tr><td colspan="3"><span class="skel w80"></span></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </main>
+</div>
+
+<script src="assets/app.js"></script>
+<script>
+/* ================= 智能问答页逻辑 =================
+   接口契约（从 v1 原样继承，没有自己发明）：
+     POST /api/chat    {question, image_path?}
+       → {trace_id, agent, answer, branch, hit, tools[], latency_ms,
+          sources[{doc, section, score}], ticket?, vision?, decision?}
+     POST /api/upload  {filename, data_b64, hint_text}
+       → {upload_id, image_path, bytes, vision}
+     GET  /api/metrics        → {各智能体处理量:{名字:次数}, ...}
+     GET  /api/traces?limit=5 → {traces:[{time, agent, total_ms, ...}]}
+     GET  /api/agents         → {agents:[{key, name, ...}]}
+   注意：后端出错也用 200 + {error} 返回，App.get/post 会把 error 抛出成异常，
+   所以下面每个请求都要 try/catch，否则界面会静默失败、用户只能干等。 */
+
+const $ = (id) => document.getElementById(id);
+
+const messages  = $('messages');
+const quickBox  = $('quick');
+const sendBtn   = $('send');
+const qInput    = $('q');
+const photoIn   = $('photo');
+const attachBtn = $('attachBtn');
+const attachName = $('attachName');
+
+// 本次会话的累计值（纯前端统计，刷新就重来 —— 服务端累计在右栏第二块）
+const sess = { n: 0, ms: 0, hit: 0, tools: 0 };
+
+// 分支名直接显示英文对用户没意义；翻成中文才看得出"这次走了哪条路"
+const BRANCH_CN = {
+  greeting:    '开场白',
+  knowledge:   '知识库问答',
+  fallback:    '兜底回复',
+  blocked:     '安全拦截',
+  tool:        '工具调用',
+  vision_ok:   '图像理解',
+  ask_confirm: '待人工确认',
+  decision:    '规则推理',
+  ask_more:    '补充询问',
+  error:       '请求失败',
+};
+
+function branchLabel(b) {
+  return BRANCH_CN[b] || b || '—';
+}
+
+function scrollBottom() {
+  // 直接跳到最新一条；消息区是固定高度盒，scrollHeight 就是内容总高
+  messages.scrollTop = messages.scrollHeight;
+}
+
+/* ---------- 消息渲染 ---------- */
+
+function addUser(text) {
+  const div = document.createElement('div');
+  div.className = 'msg user';
+  div.innerHTML = '<div class="who">我</div>' +
+    '<div class="bubble">' + App.esc(text) + '</div>';
+  messages.appendChild(div);
+  scrollBottom();
+}
+
+// 「思考中」气泡：请求期间先给一条，回来后被真回答替换掉。
+// 为什么不只置灰按钮：问答时延 1~3 秒是常态，只置灰会让人以为点丢了、去连点。
+function addPending(label) {
+  const div = document.createElement('div');
+  div.className = 'msg pending';
+  div.innerHTML = '<div class="who">' + App.esc(label || '主控智能体') + '</div>' +
+    '<div class="bubble"><span class="spin"></span> 正在处理…</div>';
+  messages.appendChild(div);
+  scrollBottom();
+  return div;
+}
+
+// 把后端返回的富结构（来源 / 工单 / 图像理解 / 决策）都摊开渲染
+function addBot(resp, opts) {
+  const r = resp || {};
+  const isErr = !!(opts && opts.error);
+  const div = document.createElement('div');
+  // 失败单独一个类：base.css 不认识 .err 在气泡上的用法，本页 <style> 里定义了
+  div.className = 'msg' + (isErr ? ' err' : '');
+
+  let html = '<div class="who">' + App.esc(r.agent || '助手') +
+    (r.trace_id ? '　<span class="mono">' + App.esc(r.trace_id) + '</span>' : '') +
+    '</div>';
+
+  // 回答正文：.bubble 是 pre-wrap，后端换行原样保留
+  html += '<div class="bubble">' + App.esc(r.answer || '(无回答)') + '</div>';
+
+  if (!isErr) {
+    // 开场白是前端合成的欢迎语，没有真实调用 —— 摆出"耗时 0.0 ms / 未命中"
+    // 只会让人以为系统答了个空。只保留"分支：开场白"说明它的来历。
+    if (r.branch === 'greeting') {
+      html += greetCards();
+      html += '<div class="tags"><span>分支 <b>' + App.esc(branchLabel(r.branch)) + '</b></span></div>';
+    } else {
+      // 四条可观测信息：分支 / 命中 / 耗时 / 工具，横向 flex 排列（v3 的 .tags）
+      html += '<div class="tags">' +
+        '<span>分支 <b>' + App.esc(branchLabel(r.branch)) + '</b></span>' +
+        '<span>命中知识库 <b>' + (r.hit ? '是' : '否') + '</b></span>' +
+        '<span>耗时 <b>' + (r.latency_ms === undefined || r.latency_ms === null
+          ? '—' : App.num(r.latency_ms, 1) + ' ms') + '</b></span>' +
+        '<span>工具 <b>' + App.esc((r.tools && r.tools.length) ? r.tools.join('、') : '无') + '</b></span>' +
+        '</div>';
+    }
+  }
+
+  // 引用来源：v1 是「#/文档/小节/匹配度」四列，保持不变。
+  // table.data 会被 app.js 自动套上 .table-wrap，窄屏可以横向滚动。
+  if (r.sources && r.sources.length) {
+    html += '<div class="attach"><table class="data">' +
+      '<caption>引用来源（按匹配度）</caption>' +
+      '<thead><tr><th class="num">#</th><th>来源文档</th><th>小节</th><th class="num">匹配度</th></tr></thead><tbody>' +
+      r.sources.map((s, i) =>
+        '<tr><td class="num">' + (i + 1) + '</td>' +
+        '<td>' + App.esc(s.doc) + '</td>' +
+        '<td>' + App.esc(s.section) + '</td>' +
+        '<td class="num">' + App.num(s.score, 2) + '</td></tr>').join('') +
+      '</tbody></table></div>';
+  }
+
+  // 工单：真的建了单才出现这块 —— 这是"能办事"的实物证据，不只是嘴上说说
+  if (r.ticket) {
+    const t = r.ticket;
+    // .rt 在 base.css 里是行内元素（只加粗不加换行），所以这里用 div 而不是 span，
+    // 否则会渲染成"已建工单工单号 T2026..."这种粘在一起的句子
+    html += '<div class="result ok">' +
+      '<div class="rt">已建工单</div>' +
+      '工单号 <b class="mono">' + App.esc(t.ticket_id) + '</b>｜地点 ' + App.esc(t.location) +
+      '｜类型 ' + App.esc(t.category) + '｜状态 ' + App.badge(t.status) +
+      '<div class="hint mt-2">可以去「工单管理」跟进流转（管理员可推进状态）。</div>' +
+      '</div>';
+  }
+
+  // 图像理解：置信度用 confBar 画成条，<0.5 会变橙，一眼看出"该人工确认了"
+  if (r.vision) {
+    const v = r.vision;
+    html += '<div class="result' + (v.need_confirm ? ' warn' : ' ok') + '">' +
+      '<div class="rt">图像理解</div>' +
+      '故障类型 <b>' + App.esc(v.fault_type) + '</b>｜紧急度 ' + App.esc(v.urgency) +
+      '<div class="mt-2">置信度 ' + App.confBar(v.confidence) +
+      '｜识别方式 ' + App.esc(v.backend) +
+      '｜需人工确认 ' + (v.need_confirm ? '<b>是</b>' : '否') + '</div>' +
+      (v.reason ? '<div class="hint">判断依据：' + App.esc(v.reason) + '</div>' : '') +
+      '</div>';
+  }
+
+  // 决策：只给三个数字 + 命中的政策名，完整材料清单留给「资助资格判定」页
+  if (r.decision) {
+    const d = r.decision;
+    const el = d.eligible || [], bl = d.blocked || [], ni = d.need_info || [];
+    html += '<div class="result">' +
+      '<div class="rt">决策结论</div>' +
+      '符合 <b>' + el.length + '</b> 项｜暂不符合 <b>' + bl.length +
+      '</b> 项｜缺信息 <b>' + ni.length + '</b> 项';
+    if (el.length) html += '<div class="mt-2">' + el.map(n => App.chip(n, 'ok')).join('') + '</div>';
+    if (bl.length) html += '<div>' + bl.map(n => App.chip(n, 'warn')).join('') + '</div>';
+    if (ni.length) html += '<div>' + ni.map(n => App.chip(n, '')).join('') + '</div>';
+    if (d.conflicts && d.conflicts.length) {
+      html += '<div class="hint mt-2">互斥提醒：' +
+        d.conflicts.map(c => App.esc(c.a + ' 与 ' + c.b + ' 同一学年不可同时获得')).join('；') + '</div>';
+    }
+    html += '<div class="hint mt-2">完整材料清单与时间线见「资助资格判定」页。</div></div>';
+  }
+
+  div.innerHTML = html;
+  messages.appendChild(div);
+  scrollBottom();
+  return div;
+}
+
+/* ---------- 开场白的能力四宫格 ---------- */
+
+// 为什么放在开场白气泡里而不是页头：页头是"这一页是干什么的"（静态说明），
+// 而这里回答的是"我这一句能问什么"（可操作建议）。放在对话流里，滚走即消失，
+// 不长期占地方。#messages 定高，首次进入只有一条问候会空出一大片。
+function greetCards() {
+  return '<div class="capgrid">' +
+    '<div class="c"><b>办事流程与政策</b><span>图书借阅、缓考、奖助学金、宿舍报修</span></div>' +
+    '<div class="c"><b>直接报修</b><span>说清位置和现象，我会建工单并给出工单号</span></div>' +
+    '<div class="c"><b>照片识别</b><span>点「附照片」，我先判断故障类型与紧急度</span></div>' +
+    '<div class="c"><b>资助资格</b><span>走规则推理，给出能申请 / 差什么 / 要什么材料</span></div>' +
+    '</div>';
+}
+
+/* ---------- 会话统计（右栏第一块） ---------- */
+
+function statCell(lab, val) {
+  return '<div class="cell"><div class="lab">' + App.esc(lab) + '</div>' +
+         '<div class="val">' + App.esc(val) + '</div></div>';
+}
+
+function renderSession(last) {
+  const box = $('sessBox');
+  if (!sess.n) {
+    // 没有提问就保持空态，而不是渲染一排 0 —— 零值信息量为零，还像坏了
+    box.innerHTML = '<div class="result">' +
+      '<div class="rt">还没有提问</div>' +
+      '问第一个问题后，这里会显示提问数、平均与累计时延、知识库命中次数、工具调用次数。' +
+      '</div>';
+    return;
+  }
+  box.innerHTML =
+    '<div class="sess-grid">' +
+      statCell('提问数', String(sess.n)) +
+      statCell('命中知识库', sess.hit + ' 次') +
+      statCell('平均时延', App.num(sess.ms / sess.n, 1) + ' ms') +
+      statCell('工具调用', sess.tools + ' 次') +
+    '</div>' +
+    '<div class="hint mt-3">累计时延 ' + App.num(sess.ms, 1) + ' ms</div>' +
+    '<div class="hint" style="overflow-wrap:anywhere">最近 trace <span class="mono">' +
+      App.esc((last && last.trace_id) || '—') + '</span></div>';
+}
+
+/* ---------- 右栏两块服务端数据 ---------- */
+
+// 处理分布一行：名字固定宽 + 按最大值归一化的条 + 次数。
+// 不用 App.meter()，是因为它返回 <tr>，而这里要保持"名字不折行"的一行式布局。
+function distRow(name, n, maxN) {
+  const pct = maxN > 0 ? Math.round(100 * n / maxN) : 0;
+  return '<div class="row">' +
+    '<span class="nm" title="' + App.esc(name) + '">' + App.esc(name) + '</span>' +
+    '<span class="bar"><i style="width:' + pct + '%"></i></span>' +
+    '<span class="n num-t">' + n + '</span></div>';
+}
+
+// 右栏只有 320px，完整时间戳会把"处理者"列挤没，只留「月-日 时:分」
+function shortTime(s) {
+  const v = App.t(s);
+  return v.length > 10 ? v.slice(5) : v;
+}
+
+async function refreshSide() {
+  try {
+    const m = await App.get('/api/metrics');
+    // 按次数降序：条形图单调下降才读得出"谁最忙"，接口原本是插入序
+    const entries = Object.entries(m['各智能体处理量'] || {})
+      .sort((a, b) => (Number(b[1]) || 0) - (Number(a[1]) || 0));
+    const maxN = entries.reduce((a, [, n]) => Math.max(a, Number(n) || 0), 0);
+    $('agentDist').innerHTML = entries.length
+      ? entries.map(([k, n]) => distRow(k, Number(n) || 0, maxN)).join('')
+      : '<div class="empty">还没有调用记录</div>';
+  } catch (e) {
+    // 侧栏读失败不打断主流程，但要让用户看到"没读到"，而不是永远停在骨架屏
+    $('agentDist').innerHTML = '<div class="empty">读取失败：' + App.esc(e.message) + '</div>';
+  }
+
+  if (App.me()?.role !== '管理员') return;
+  $('recentPanel').hidden = false;
+  try {
+    const d = await App.get('/api/traces?limit=5');
+    const rows = d.traces || [];
+    $('recentTraces').innerHTML = rows.length
+      ? rows.map(r => '<tr>' +
+          '<td class="nowrap num-t" title="' + App.esc(App.t(r.time)) + '">' + App.esc(shortTime(r.time)) + '</td>' +
+          '<td>' + App.esc(r.agent) + '</td>' +
+          '<td class="num">' + App.num(r.total_ms, 0) + ' ms</td></tr>').join('')
+      : App.emptyRow(3, '还没有调用记录');
+  } catch (e) {
+    $('recentTraces').innerHTML = App.emptyRow(3, '读取失败：' + e.message);
+  }
+}
+
+/* ---------- 提问主流程 ---------- */
+
+// 一个 busy 标志：连点发送不会把同一个问题发两遍（请求 1~3 秒，很容易连点）
+let busy = false;
+
+function countResp(data) {
+  sess.n += 1;
+  sess.ms += Number(data.latency_ms || 0);
+  if (data.hit) sess.hit += 1;
+  sess.tools += (data.tools || []).length;
+  renderSession(data);
+}
+
+async function ask(text) {
+  const question = (text || '').trim();
+  if (!question || busy) return;
+
+  busy = true;
+  addUser(question);
+  const pending = addPending('主控智能体');
+  App.setBusy(sendBtn, true, '思考中…');
+  qInput.disabled = true;
+
+  try {
+    const data = await App.post('/api/chat', { question: question });
+    pending.remove();
+    addBot(data);
+    countResp(data);
+    qInput.value = '';
+  } catch (e) {
+    // 请求失败也是一种"回答"：保留气泡、把原因写清楚，别让用户猜
+    pending.remove();
+    addBot({ agent: '系统', answer: '请求失败：' + e.message }, { error: true });
+  } finally {
+    busy = false;
+    App.setBusy(sendBtn, false);
+    qInput.disabled = false;
+    qInput.focus();
+    refreshSide();
+  }
+}
+
+/* ---------- 附照片：先上传识别，再带 image_path 走完整链路 ---------- */
+
+async function askWithPhoto(file, text) {
+  if (busy) return;
+  const question = (text || '').trim() || '这是什么问题？该怎么处理？';
+
+  busy = true;
+  addUser(question + '（附照片：' + file.name + '）');
+  const pending = addPending('受理助手');
+  App.setBusy(sendBtn, true, '识别中…');
+  qInput.disabled = true;
+
+  try {
+    const up = await App.uploadPhoto(file, question);
+    const data = await App.post('/api/chat', { question, upload_id: up.upload_id });
+    pending.remove();
+    addBot(data);
+    countResp(data);
+    qInput.value = '';
+    clearAttach();
+  } catch (e) {
+    pending.remove();
+    addBot({ agent: '系统', answer: '照片上传或识别失败：' + e.message }, { error: true });
+  } finally {
+    busy = false;
+    App.setBusy(sendBtn, false);
+    qInput.disabled = false;
+    refreshSide();
+  }
+}
+
+function submit() {
+  const f = photoIn.files && photoIn.files[0];
+  if (f) askWithPhoto(f, qInput.value);
+  else ask(qInput.value);
+}
+
+/* ---------- 附件状态 ---------- */
+
+function clearAttach() {
+  photoIn.value = '';
+  attachName.textContent = '未附照片';
+  attachName.classList.remove('has');
+  attachBtn.title = '附带一张故障照片，系统会先识别再回答';
+}
+
+/* ---------- 事件绑定 ---------- */
+
+attachBtn.onclick = () => photoIn.click();
+
+photoIn.onchange = () => {
+  const f = photoIn.files[0];
+  if (!f) { clearAttach(); return; }
+  attachName.textContent = '已附：' + f.name;
+  attachName.classList.add('has');
+  attachName.title = f.name + '（发送时自动上传识别）';
+  attachBtn.title = '已附 ' + f.name + '，点击可更换';
+};
+
+sendBtn.onclick = submit;
+
+qInput.addEventListener('keydown', (e) => {
+  // 输入法组字过程中的 Enter 不算发送（中文输入极易误触）
+  if (e.key === 'Enter' && !e.isComposing) submit();
+});
+
+quickBox.querySelectorAll('.chip').forEach(b => {
+  b.onclick = () => ask(b.dataset.q);
+});
+
+/* ---------- 启动 ---------- */
+
+(async () => {
+  // 必须先 await：renderShell 内部要拉 /api/me，身份没回来就渲染业务内容，
+  // App.me() 还是 null，管理员会被当成学生（v2 踩过这个坑）。
+  await App.renderShell('chat.html');
+
+  try {
+    const a = await App.get('/api/agents');
+    const n = (a.agents || []).length;
+    $('agentCount').textContent = n ? ('主控 + ' + n + ' 个子智能体') : '';
+  } catch (e) {
+    // 子智能体数量只是说明文字，拉不到就留空，别让开场白跟着失败
+    $('agentCount').textContent = '';
+  }
+
+  // 开场白顺便讲清能力边界：用户（和答辩老师）一开始就知道该问什么
+  addBot({
+    agent: '主控智能体',
+    branch: 'greeting',
+    answer: '你好，我是校园办事通助手。可以问我：办事流程与政策（图书借阅、缓考、资助、宿舍报修等）；\n' +
+            '也可以直接说"3号宿舍楼502漏水了帮我报修"，我会建工单；\n' +
+            '点「附照片」发一张故障照片，我会先识别再处理；\n' +
+            '问"我这种情况能申请哪些资助"会走规则推理，给出资格 / 缺口 / 材料清单。',
+    latency_ms: 0,
+  });
+  renderSession(null);
+  refreshSide();
+})();
+</script>
+</body>
+</html>

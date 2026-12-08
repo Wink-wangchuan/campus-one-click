@@ -1,0 +1,514 @@
+<!DOCTYPE html>
+<!--
+  backend/ui/index.html —— 系统总览（v3 现代 SaaS 浅色）
+  ================================================================
+  这一页回答三个问题（也是评委/老师第一眼会问的）：
+    1) 系统现在是不是活着的？（服务、数据库、数据量）
+    2) 它到底能干什么？（能办 / 能看 / 能算 三层能力）
+    3) 刚才发生了什么？（最近工单、最近调用、最近决策留痕）
+  数据全部来自后端接口，没有一个是写死在页面里的。
+
+  v3 相对 v2 的结构改动（换皮不等于换个颜色，骨架也得跟着改）：
+    · **指标卡不再套 .panel**。v2 是「panel 里再放 metrics」，在 v3 里 .m 自己
+      就是带边框阴影的卡片，套一层就变成卡片套卡片——两层边框、两层内边距，
+      数字被挤小、还多出一圈无意义的灰底。现在指标区只靠一个区块小标题
+      （.sechead）与下方内容分隔，.m 直接贴在页面背景上。
+    · 主色调收敛到"主操作 + 关键数字"。v3 里彩色是稀缺资源：整页只有
+      「重新读取」这类会改变状态的按钮用 .btn.primary，其余一律中性灰，
+      否则一眼看过去找不到该点哪里。
+    · 横向分栏从 .cols（flex，按内容抢宽度）改成显式 grid 两栏
+      （.ov-split）：左栏放窄信息（键值表/调用记录），右栏放需要宽度的内容
+      （三层能力表/决策留痕）。flex 的 flex-basis 在两种内容混合时会让
+      两栏宽度差得很随机，grid 的列宽是写死的、每屏都一样。
+
+  v2 修对的东西一条都不能退（这些是真踩过的坑）：
+    · 「决策留痕」不能把整段 JSON.stringify(profile_masked) 塞进单元格：
+      等宽字体 + 一长串不可断的 {"grade":2,...} 会把 table-layout:auto 的
+      最小内容宽度顶到几百像素，最终整张表把右侧面板推出屏幕。现在仍是
+      两层：第一层「键值小片」自动换行，第二层 <details> 折叠完整 JSON。
+    · 加载态用骨架屏而不是「加载中…」：这一页并发打 7 个接口，先撑住版面。
+    · 保留 ?denied= 提示：学生直接敲 /ops.html 会被服务端 302 回这里并带参数，
+      界面要说清楚"这是权限设计，不是页面坏了"。
+  ================================================================
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>办事首页 · 校园办事通</title>
+<link rel="icon" type="image/png" sizes="64x64" href="/assets/campus-favicon.png">
+<link rel="stylesheet" href="assets/base.css">
+<style>
+  /* ---------- 区块小标题 ----------
+     指标区没有 panel 包着（见文件头说明），所以需要一个只做"分隔 + 说明"的
+     标题条。字号取 --text-md（15px）：比正文大一档、比页面 h1 小得多，
+     层级刚好卡在"章节"这一级，不和 .panel > h2 抢视觉重量。 */
+  .sec{ margin-bottom: var(--sp-6); }
+  .sechead{
+    display: flex; align-items: baseline; gap: var(--sp-3); flex-wrap: wrap;
+    margin-bottom: var(--sp-3);
+  }
+  .sechead h2{
+    font-size: var(--text-md); font-weight: 600; letter-spacing: -.015em;
+    color: var(--text);
+  }
+  .sechead .hint{ font-size: var(--text-xs); }
+
+  #metricsBox .metrics{ grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  #metricsBox.student-metrics .metrics{ grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  @media (max-width: 740px){
+    #metricsBox .metrics, #metricsBox.student-metrics .metrics{ grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  #reload{ margin-left: auto; }
+
+  /* ---------- 两栏分栏 ----------
+     显式 grid：左窄右宽。左栏 360px 上限够放下键值表和 4 列调用记录，
+     剩下的都给右栏（三层能力是 3 列表、决策留痕要放政策名小片）。
+     1024px 以下（侧栏变抽屉）直接堆叠，避免两栏都被压到不可读。 */
+  .ov-split{
+    display: grid; gap: var(--sp-4); align-items: start;
+    grid-template-columns: minmax(0, 360px) minmax(0, 1fr);
+    margin-bottom: var(--sp-4);
+  }
+  @media (max-width: 1024px){
+    .ov-split{ grid-template-columns: minmax(0, 1fr); }
+  }
+
+  /* ---------- 决策留痕单元格 ----------
+     这段是这张表的私有排版规则，不放进 base.css（别的表不该继承）。
+     .prof-chips 用小片承载"年级 * / 困难认定 是"，小片是 inline-block，
+     容器不够宽时自动换行——这正是它替代整段 JSON 的意义。 */
+  .prof-chips{ display: flex; flex-wrap: wrap; gap: 2px 5px; }
+  .prof-chips .chip{ margin: 0; }
+
+  /* 完整画像折叠区。details 收起时浏览器不做内部布局，所以哪怕某条记录
+     特别长也不影响首屏宽度——这就是"保留证据但不撑破面板"的做法。 */
+  .proffull{ margin-top: 4px; }
+  .proffull > summary{
+    cursor: pointer; font-size: var(--text-xs); color: var(--text-muted);
+    list-style: none; user-select: none; width: fit-content;
+  }
+  .proffull > summary::-webkit-details-marker{ display: none; }
+  .proffull > summary::before{ content: "▸ "; }
+  .proffull[open] > summary::before{ content: "▾ "; }
+  .proffull > summary:hover{ color: var(--primary); }
+  .proffull pre{
+    margin: 6px 0 0; padding: 8px 10px; max-height: 160px; overflow: auto;
+    background: var(--surface-3); border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    /* pre-wrap 保留缩进、break-all 兜住没有空格的超长串 —— 缺一不可：
+       只有 pre-wrap 时，单个超长 value 仍然会把单元格顶宽 */
+    white-space: pre-wrap; word-break: break-all;
+    font-family: var(--font-mono); font-size: var(--text-xs);
+    color: var(--text-secondary); line-height: 1.55;
+  }
+
+  /* 第三列（入库画像）给个上限，前两列才有空间伸展。
+     设上限而不是固定宽度，是为了让表格在宽屏下仍然自适应。 */
+  #decTable td:nth-child(3), #decTable th:nth-child(3){ max-width: 340px; }
+
+  /* 三层能力表：第一列「能办/能看/能算」不折行（折了就成了竖排一个字），
+     第三列是实现文件名，弱化一档避免和正文抢注意力。 */
+  #capTable td:nth-child(1){ white-space: nowrap; }
+  #capTable td:nth-child(3){ color: var(--text-muted); }
+
+  /* 最近工单：工单号会在连字符处断成 "BX20260928-" / "0001"，时间也会被
+     折成两行。这类"天生短且折行后极难读"的列给 nowrap，让 .table-wrap
+     去横向滚，而不是把内容压碎。 */
+  #ticketRows td:nth-child(1),
+  #ticketRows td:nth-child(5),
+  #ticketRows td:nth-child(7){ white-space: nowrap; }
+
+  /* 工具/子智能体两张表放在 .grid-2 里，每张只有两列：名字列 nowrap，
+     长描述交给自动折行。 */
+  .comp-table td:first-child{ white-space: nowrap; }
+</style>
+</head>
+<body>
+
+<div class="shell">
+  <aside class="nav"></aside>
+
+  <main class="page">
+    <header class="home-intro brand-surface">
+      <div>
+        <h1>校园服务</h1>
+        <p>查校园政策、核对资助条件，提交报修并查看进度。</p>
+      </div>
+      <div class="home-mark" aria-hidden="true">
+        <img src="/assets/campus-logo.png" width="384" height="384" alt="">
+      </div>
+    </header>
+
+    <!-- 学生误入 ops.html 会被服务端 302 回这里并带上 ?denied=；
+         用独立提示条显示，避免被 loadOverview() 的数据刷新清掉。
+         注意标签之间不能有空白：base.css 用 .banner:empty{display:none}
+         让它默认隐藏，一旦有文本节点就会显示出来。 -->
+    <div class="banner warn" id="deniedBanner"></div>
+    <div class="banner" id="banner"></div>
+
+    <nav class="service-links" aria-label="常用办事入口">
+      <a href="chat.html"><span class="service-symbol" aria-hidden="true">?</span>
+        <strong>问校园政策</strong><span class="service-desc">查教务、学工和图书馆的办事流程</span></a>
+      <a href="decide.html"><span class="service-symbol" aria-hidden="true">✓</span>
+        <strong>判定资助资格</strong><span class="service-desc">核对申请条件和所需材料</span></a>
+      <a href="repair.html"><span class="service-symbol" aria-hidden="true">◎</span>
+        <strong>提交设施报修</strong><span class="service-desc">可拍照，也可填写文字描述</span></a>
+      <a href="tickets.html"><span class="service-symbol" aria-hidden="true">▤</span>
+        <strong>查看工单进度</strong><span class="service-desc">查受理、派单和完工记录</span></a>
+    </nav>
+
+    <!-- ========== 运行数据（指标卡） ========== -->
+    <section class="sec">
+      <div class="sechead">
+        <h2 id="metricsTitle">我的工单概况</h2>
+        <span class="hint" id="dataStamp">—</span>
+        <button class="btn small" id="reload" type="button">刷新数据</button>
+      </div>
+      <div id="metricsBox"></div>
+    </section>
+
+    <!-- ========== 服务与数据源 / 三层能力 ========== -->
+    <div class="ov-split auth-details" data-admin hidden>
+      <div class="panel">
+        <h2>服务与数据源</h2>
+        <div class="bd">
+          <!-- 用 .kvlist（dl）而不是 table.kv：这里每行就是一问一答，
+               dl 的语义更准，也不需要为它套横向滚动容器。 -->
+          <dl class="kvlist" id="svcTable">
+            <dt>状态</dt><dd><span class="skel w80"></span></dd>
+            <dt><span class="skel w40"></span></dt><dd><span class="skel w60"></span></dd>
+            <dt><span class="skel w40"></span></dt><dd><span class="skel w80"></span></dd>
+          </dl>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2>三层能力 <span class="hint">同一个智能体，不是三个助手</span></h2>
+        <div class="bd tight">
+          <table class="data" id="capTable">
+            <thead><tr><th>层</th><th>系统里的表现</th><th>对应实现</th></tr></thead>
+            <tbody>
+              <tr>
+                <td><span class="badge primary">能办</span></td>
+                <td>报修工单闭环：受理 → 派单 → 完工，状态可流转、留痕可查</td>
+                <td class="mono">workflow.py · plugins.py · tickets 表</td>
+              </tr>
+              <tr>
+                <td><span class="badge info">能看</span></td>
+                <td>拍照报修：识别故障类型与紧急度，带置信度；置信度低先问人不擅自派单</td>
+                <td class="mono">vision_plugin.py · uploads 表</td>
+              </tr>
+              <tr>
+                <td><span class="badge ok">能算</span></td>
+                <td>资助资格判定：按政策规则算能申请哪些、缺什么、要交什么材料</td>
+                <td class="mono">policy_rules.py · decision.py · policies 表</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- ========== 最近工单 ========== -->
+    <div class="panel">
+      <h2><span id="ticketsTitle">我的最近工单</span> <a class="ticket-link" href="tickets.html">全部工单</a></h2>
+      <div class="bd tight">
+        <table class="data">
+          <thead><tr>
+            <th>工单号</th><th>地点</th><th>类型</th><th>紧急度</th><th>状态</th>
+            <th>来源</th><th>创建时间</th>
+          </tr></thead>
+          <tbody id="ticketRows"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- ========== 最近调用 / 最近决策留痕 ========== -->
+    <div class="ov-split auth-details" id="adminOverview" data-admin hidden>
+      <div class="panel">
+        <h2>最近调用 <span class="hint">Trace</span></h2>
+        <div class="bd tight">
+          <table class="data">
+            <thead><tr><th>时间</th><th>处理者</th><th>分支</th><th class="num">耗时(ms)</th></tr></thead>
+            <tbody id="traceRows"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2>最近决策留痕 <span class="hint">画像数值已掩码，问题原文不落库</span></h2>
+        <div class="bd tight">
+          <table class="data" id="decTable">
+            <thead><tr><th>时间</th><th>判定符合</th><th>入库画像</th></tr></thead>
+            <tbody id="decRows"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- ========== 系统组成 ========== -->
+    <div class="grid-2 auth-details" data-admin hidden>
+      <div class="panel">
+        <h2>已注册工具（插件）</h2>
+        <div class="bd tight">
+          <table class="data comp-table">
+            <thead><tr><th>工具</th><th>说明</th></tr></thead>
+            <tbody id="toolRows"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="panel">
+        <h2>子智能体 <span class="hint">这些名字就是 AgentArts 上要搭的节点</span></h2>
+        <div class="bd tight">
+          <table class="data comp-table">
+            <thead><tr><th>智能体</th><th>职责</th></tr></thead>
+            <tbody id="agentRows"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+  </main>
+</div>
+
+<script src="assets/app.js"></script>
+<script>
+/* ================= 总览页逻辑 =================
+   这一页的业务逻辑相对 v2 没变（换皮不换契约），只是把"塞进 panel 的指标卡"
+   改成独立卡片、把 .cols 换成显式 grid。 */
+
+const $ = (id) => document.getElementById(id);
+const banner = $('banner');
+
+/* 画像里的英文字段 → 中文名。
+   和后端 /api/profile_fields 的 field_labels 是同一套口径，但这里是
+   "掩码后的入库快照"，字段可能比表单少，所以不能依赖那个接口下发，
+   直接内联一份兜底。没有映射的键就原样显示 —— 宁可露出英文键，
+   也不能悄悄吞掉一条数据（审计页面最忌讳"看起来正常但少了一项"）。 */
+const PROFILE_LABEL = {
+  grade: '年级',
+  gpa: '绩点',
+  gpa_rank_pct: '排名',
+  avg_score: '均分',
+  discipline: '违纪',
+  poverty_certified: '困难认定',
+  failed_courses: '不及格',
+  credits_ok: '学分',
+  defense_ok: '答辩',
+  transfer_quota: '转入名额',
+};
+
+/* 画像 → 一排可读小片。
+   为什么不用 JSON：一段 {"grade":2,"gpa":3.4,...} 在等宽字体下没有断行点，
+   浏览器只能把单元格撑到最长的那一行，最终把整个面板推出屏幕。
+   换成 chip 之后每个片段都是独立的行内块，容器不够宽就自动换行。 */
+function profileChips(p, max) {
+  const keys = Object.keys(p || {});
+  if (!keys.length) return '<span class="hint">无画像</span>';
+  const shown = keys.slice(0, max || 6);
+  const rest = keys.length - shown.length;
+  return '<div class="prof-chips">' +
+    shown.map(k => '<span class="chip">' + App.esc(PROFILE_LABEL[k] || k) + ' '
+      + App.esc(App.fmtValue(p[k])) + '</span>').join('') +
+    (rest > 0 ? '<span class="chip on">还 ' + rest + ' 项</span>' : '') +
+    '</div>';
+}
+
+/* 完整 JSON 折进 details：默认收起。
+   details 收起时浏览器不做内部布局计算，所以哪怕某条记录特别长，
+   也不会影响首屏宽度 —— 这就是"保留证据但不撑破面板"的做法。 */
+function profileDetail(p) {
+  const json = JSON.stringify(p || {}, null, 2);
+  if (json === '{}') return '';
+  return '<details class="proffull"><summary>完整画像</summary><pre>'
+    + App.esc(json) + '</pre></details>';
+}
+
+async function loadOverview() {
+  try {
+    const st = await App.get('/api/stats');
+    App.banner(banner, '', '');
+
+    const kb = st['知识库'] || {}, tk = st['工单'] || {}, mt = st['指标'] || {};
+    const tables = st['各表行数'] || {};
+    const admin = App.me()?.role === '管理员';
+    const byStatus = tk['按状态'] || {};
+    const metrics = admin ? [
+      ['知识库片段', kb['片段数'], '段'],
+      ['工单总数', tk['总数'], '张'],
+      ['今日新增', tk['今日新增'], '张'],
+      ['照片报修', tk['拍照报修数'], '张'],
+      ['调用次数', mt['请求数'], '次'],
+      ['平均时延', mt['平均时延(ms)'], 'ms'],
+      ['P95 时延', mt['P95时延(ms)'], 'ms'],
+      ['失败数', mt['失败数'], '次'],
+      ['照片上传', tables['uploads'], '张'],
+    ] : [
+      ['我的工单', tk['总数'], '张'],
+      ['已受理', byStatus['已受理'] || 0, '张'],
+      ['派单中', byStatus['派单中'] || 0, '张'],
+      ['已完工', byStatus['已完工'] || 0, '张'],
+    ];
+    $('metricsBox').classList.toggle('student-metrics', !admin);
+    $('metricsBox').innerHTML = App.metricsBox(metrics);
+    $('dataStamp').textContent = '更新于 ' + new Date().toLocaleTimeString('zh-CN', {hour12:false});
+
+    // 服务与数据源：把"这是真数据库"写在明面上。
+    // 注意 /api/health 的真实返回里没有单独的"数据库文件"字段给前端展示用
+    // （有「数据库」但那是服务器上的绝对路径），所以这里只取存储后端 +
+    // 数据库大小拼一行，信息不丢也不留空。
+    if (!admin) return;
+    const h = await App.get('/api/health');
+    $('svcTable').innerHTML =
+      '<dt>服务</dt><dd>' + App.esc(h['服务']) + '</dd>' +
+      '<dt>存储后端</dt><dd><span class="mono">' + App.esc(h['存储后端'] || '—') +
+        '</span>　' + App.num(st['数据库大小(KB)'], 1) + ' KB</dd>' +
+      '<dt>服务时间</dt><dd class="num-t">' + App.esc(h['时间']) + '</dd>' +
+      '<dt>知识库文档</dt><dd>' + App.num(kb['文档数']) + ' 篇（平均片段 ' +
+        App.num(kb['平均片段长度'], 1) + ' 字）</dd>' +
+      '<dt>政策条数</dt><dd>' + App.num(tables['policies']) + ' 项</dd>' +
+      '<dt>评测用例</dt><dd>' + App.num(tables['eval_cases']) + ' 条 / 已跑 ' +
+        App.num(tables['eval_runs']) + ' 轮</dd>';
+  } catch (e) {
+    App.banner(banner, 'bad', '读取运行数据失败：' + e.message +
+      '（后端没起或数据库未初始化时会出现，先在服务器上执行 python3 -m backend.cli seed）');
+    $('metricsBox').innerHTML = '<div class="result bad">数据不可用</div>';
+    $('svcTable').innerHTML = '<dt>状态</dt><dd class="err">不可用</dd>';
+  }
+}
+
+async function loadTickets() {
+  try {
+    const d = await App.get('/api/tickets?limit=8');
+    const rows = d.tickets || [];
+    $('ticketRows').innerHTML = rows.length ? rows.map(t =>
+      '<tr><td class="mono"><a class="ticket-link" href="tickets.html?id=' + encodeURIComponent(t.ticket_id) +
+      '">' + App.esc(t.ticket_id) + '</a></td>' +
+      '<td>' + App.esc(t.location) + '</td>' +
+      '<td>' + App.esc(t.category) + '</td>' +
+      '<td>' + App.esc(t.urgency) + '</td>' +
+      '<td>' + App.badge(t.status) + '</td>' +
+      '<td>' + (t.source === 'photo' ? App.chip('照片', 'info') : '<span class="hint">文字</span>') + '</td>' +
+      '<td class="num-t">' + App.t(t.created_at) + '</td></tr>').join('')
+      : App.emptyRow(7, '还没有工单（去「拍照报修」或「智能问答」提一张试试）');
+  } catch (e) {
+    $('ticketRows').innerHTML = App.emptyRow(7, '读取失败：' + e.message);
+  }
+}
+
+async function loadTraces() {
+  try {
+    const d = await App.get('/api/traces?limit=8');
+    const rows = d.traces || [];
+    $('traceRows').innerHTML = rows.length ? rows.map(r =>
+      '<tr><td class="num-t">' + App.t(r.time) + '</td>' +
+      '<td>' + App.esc(r.agent) + '</td>' +
+      '<td><span class="mono">' + App.esc(r.branch) + '</span></td>' +
+      '<td class="num">' + App.num(r.total_ms, 2) + '</td></tr>').join('')
+      : App.emptyRow(4, '还没有调用记录');
+  } catch (e) {
+    $('traceRows').innerHTML = App.emptyRow(4, '读取失败：' + e.message);
+  }
+}
+
+async function loadDecisions() {
+  try {
+    const d = await App.get('/api/decisions?limit=5');
+    const rows = d.decisions || [];
+    $('decRows').innerHTML = rows.length ? rows.map(r => {
+      const p = r.profile_masked || {};
+      const elig = r.eligible || [];
+      // 判定符合这一列放的是政策名，名字偏长，用小片让它们各占一块
+      return '<tr><td class="num-t">' + App.t(r.created_at) + '</td>' +
+        '<td>' + (elig.length
+          ? elig.map(n => App.chip(n, 'ok')).join(' ')
+          : '<span class="hint">无</span>') + '</td>' +
+        '<td>' + profileChips(p) + profileDetail(p) + '</td></tr>';
+    }).join('')
+      : App.emptyRow(3, '还没有决策记录（去「资助资格判定」算一次）');
+  } catch (e) {
+    $('decRows').innerHTML = App.emptyRow(3, '读取失败：' + e.message);
+  }
+}
+
+async function loadComponents() {
+  try {
+    const t = await App.get('/api/tools');
+    $('toolRows').innerHTML = (t.tools || []).length
+      ? t.tools.map(x => '<tr><td class="mono">' + App.esc(x.name) + '</td>' +
+          '<td>' + App.esc(x.description || '') + '</td></tr>').join('')
+      : App.emptyRow(2, '工具清单为空');
+  } catch (e) {
+    $('toolRows').innerHTML = App.emptyRow(2, '接口未提供（' + e.message + '）');
+  }
+  try {
+    const a = await App.get('/api/agents');
+    $('agentRows').innerHTML = (a.agents || []).length
+      ? a.agents.map(x => '<tr><td>' + App.esc(x.name) + '</td>' +
+          '<td>' + App.esc(x.description || '') + '</td></tr>').join('')
+      : App.emptyRow(2, '子智能体清单为空');
+  } catch (e) {
+    $('agentRows').innerHTML = App.emptyRow(2, '接口未提供（' + e.message + '）');
+  }
+}
+
+/* 骨架屏先占住版面：这一页要并发打 7 个接口，任何一个慢都会让页面
+   "看起来空了半屏"。先给出行数正确的骨架，比显示一行"加载中…"稳得多。 */
+function showSkeletons() {
+  $('metricsBox').innerHTML = App.skelBlock('metrics');
+  $('ticketRows').innerHTML = App.skelRows(4, 7);
+  $('traceRows').innerHTML = App.skelRows(4, 4);
+  $('decRows').innerHTML = App.skelRows(4, 3);
+  $('toolRows').innerHTML = App.skelRows(3, 2);
+  $('agentRows').innerHTML = App.skelRows(3, 2);
+}
+
+function loadAll() {
+  showSkeletons();
+  App.banner(banner, '', '');
+  loadOverview();
+  loadTickets();
+  if (App.me()?.role === '管理员') {
+    loadTraces();
+    loadDecisions();
+    loadComponents();
+  }
+}
+
+const reloadBtn = $('reload');
+if (reloadBtn) {
+  reloadBtn.onclick = () => {
+    App.setBusy(reloadBtn, true, '读取中…');
+    loadAll();
+    // loadAll 内部是 fire-and-forget（几个接口并行），这里按最慢的那个量级
+    // 复原按钮，避免它永远停在忙碌态。真要看结果，看表格自己刷新即可。
+    setTimeout(() => App.setBusy(reloadBtn, false), 900);
+  };
+}
+
+/* ⚠️ 必须先 await renderShell 再渲染业务内容。
+   renderShell 是 async 的，内部 await /api/me 之后 App.me() 才会有值。
+   不等就渲染，这一页虽然不判角色、暂时看不出问题，但顶栏的"当前账号"
+   会一直是「身份读取中…」，而其它页面（tickets/ops）会因为拿到 null
+   身份把管理员当成学生 —— 那条坑已经在 tickets.html 里踩过一次，
+   四个页面统一按"先 await，再渲染"的写法，避免以后再加逻辑时踩回去。 */
+(async () => {
+  try { await App.renderShell('index.html'); } catch (e) { /* 身份读不到也要能看数据 */ }
+  if (App.me()?.role === '管理员') {
+    for (const section of document.querySelectorAll('[data-admin]')) section.hidden = false;
+    $('metricsTitle').textContent = '运行概况';
+    $('ticketsTitle').textContent = '最近工单';
+  }
+  loadAll();
+})();
+
+// 学生如果直接敲 /ops.html，服务端会把他 302 回这里并带上 ?denied=：
+// 界面要把这件事说清楚，而不是让人以为"页面坏了"。
+if (new URLSearchParams(location.search).get('denied')) {
+  const db = $('deniedBanner');
+  db.textContent = '该页面需要管理员身份。你可以在报修工单页查看自己的处理进度。';
+}
+</script>
+</body>
+</html>

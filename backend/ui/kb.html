@@ -1,0 +1,596 @@
+<!DOCTYPE html>
+<!--
+  ui/kb.html —— 知识库与政策（系统的"依据"层）
+  ================================================================
+  这一页回答一个问题："你说的这些，依据在哪？"
+    · 知识库检索：输入问题，看命中哪几段、匹配度多少（BM25 打分），可展开看原文
+    · 文档清单：知识库里收录了哪几篇、各切了多少段
+    · 政策库：资格判定用的结构化规则长什么样（条件 / 材料 / 截止 / 出处 / 互斥）
+
+  数据全部来自服务端 SQLite（检索也在服务端做 BM25，不是把全文塞进前端再搜），
+  所以这一页本身就是"可追溯"的证据：每条答案都能点回到具体文档的具体小节。
+
+  ── v3 重做（现代 SaaS 浅色）改了什么 ───────────────────────────
+  1) 换掉失效的 v2 令牌。v3 的 base.css 重命名了全部语义变量，而 CSS 变量
+     取不到值时整条声明被静默丢弃、页面零报错 —— v2 那版里 <mark> 关键词
+     高亮用的 var(--warn-soft)/var(--warn) 已经不存在，于是"为什么这段被
+     命中"的高亮在 v3 下**完全不显示**，用户看不出检索词落在哪。
+     现在改用 v3 的 --warning-subtle / --warning-border / --warning。
+  2) 匹配度原来用 App.confBar(score)。confBar 的入参是 0~1 的置信度，
+     而 BM25 分数是 1~20 左右，传进去一律被 clamp 成 100% 满格条 ——
+     三条结果的条长得一模一样，等于没有信息。改成"相对于本次最高分"的
+     条形：最高分满格，其余按比例，跨结果比较才有意义。
+  3) 分类不再是只能下拉选：分布做成可点的 chip，点一下等于选中该分类并检索
+     （分布数据本来就来自 /api/stats，之前只用来填 <option>）。
+  4) 表格仍是 <table class="data">，由 app.js 自动套横向滚动、够宽时手机
+     改卡片；本页保留 #polTable/#hitTable 的 min-width（桌面 6 列不被压扁）。
+
+  ── v2 修好的功课，原样保留（换皮时最容易被改坏）───────────────
+  A. conditions 是对象数组，不是字符串数组：
+       [{"field":"grade","op":">=","value":2,"desc":"二年级以上（含二年级）"}]
+     v1 写 p.conditions.join('；')，对象被隐式转成 "[object Object]"，
+     于是「申请条件」整列都是 [object Object]。现在一律走
+     App.condUl(p.conditions, LABELS)，desc（政策原文）优先。
+  B. 互斥列：后端真实字段名是 exclusive_with（v1 读的 mutually_exclusive_with
+     根本不存在，所以那列永远是空的），值还是 policy_id（如 ["P2"]）——
+     必须映射成政策名，直接显示 "P2" 没人看得懂。
+  C. 检索阈值绝不写死。v1 写的是 "12.0"，后端 HIT_THRESHOLD 实际 1.2，
+     差 10 倍会把"命中"讲成"未命中"。阈值一律取接口返回的 d.threshold。
+  ================================================================
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>知识库与政策 · 校园办事通</title>
+<link rel="icon" type="image/png" sizes="64x64" href="/assets/campus-favicon.png">
+<link rel="stylesheet" href="assets/base.css">
+<style>
+  /* 本页只补四处 base.css 没有的样式，其余全部复用 v3 设计系统 */
+
+  /* 检索命中的关键词。v3 的 base.css 没有 <mark>，这里补上，
+     并且必须用 v3 令牌 —— v2 用的 --warn-soft / --warn 在 v3 里已经不存在，
+     取不到值会让 background/color 整条声明失效，高亮等于没做。 */
+  mark{
+    background: var(--warning-subtle);
+    color: var(--warning);
+    border-bottom: 1px solid var(--warning-border);
+    padding: 0 1px; border-radius: 2px; font-weight: 600;
+  }
+
+  /* 片段默认只露三行，点开看全文 —— 检索片段动辄几百字，
+     全展开会把结果区撑成一堵墙，反而看不出哪几条值得读。 */
+  /* 整行可点（展开/收起），指针要给出可点的反馈 */
+  table.data tr.expandable{ cursor: pointer; }
+  .chunk{
+    display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical;
+    overflow: hidden; overflow-wrap: anywhere;
+    min-width: 260px; max-width: 560px;
+    line-height: 1.7; color: var(--text-secondary);
+  }
+  .chunk-fade{
+    /* 截断时补一行渐变，暗示"下面还有"，比一个生硬的省略号友好 */
+    position: relative;
+  }
+  .row-toggle{ margin-top: var(--sp-2); }
+
+  /* 分类分布的 chip 可点：base.css 的 .chip 默认不是交互元素，
+     这里补 cursor 与 hover 反馈，让"能点"这件事有视觉暗示。 */
+  .catchip{ cursor: pointer; transition: all var(--dur-fast) var(--ease); }
+  .catchip:hover{
+    background: var(--primary-subtle);
+    border-color: var(--primary-border);
+    color: var(--primary);
+  }
+  .catchip.on{
+    background: var(--primary-subtle);
+    border-color: var(--primary-border);
+    color: var(--primary);
+    font-weight: 600;
+  }
+
+  /* 政策库是 6 列宽表，桌面端列宽必须可控。
+     为什么用 table-layout:fixed + 逐列百分比，而不是只给 min-width：
+     默认的 auto 布局按内容分配宽度，长内容列（"一等 4500 元/年｜二等
+     3300 元/年｜三等 2000 元/年"）会抢走一大片，把材料列压到 56px ——
+     实测 1440px 下「申请表、成绩单、获奖证明」竖排成 12 行，整行被撑到
+     200px 以上，看起来像表格坏了；而强行加 min-width 又会让总宽超过
+     容器（1243px vs 1138px），桌面端反而冒出横向滚动条。
+     fixed 布局下这些百分比就是最终宽度，各列均衡且正好铺满容器。
+
+     ⚠️ 必须包在 min-width:721px 里。这些规则带 #id，特异性 (1,1,1)，
+     高于 base.css 卡片模式的 `table.data.card-mode tbody td`（只有
+     类和元素，(0,2,3)）。不加媒体查询的话，手机上 width:16% 会压过
+     卡片模式的 width:100%，卡片单元格被挤成 53px（实测），
+     而 card-mode 的宽度兜底只有 min/max-width 带 !important，width 没有。 */
+  @media (min-width: 721px){
+    #polTable{
+      table-layout: fixed;
+      min-width: 1000px;
+    }
+    #polTable th:nth-child(1), #polTable td:nth-child(1){ width: 16%; }  /* 政策（含出处） */
+    #polTable th:nth-child(2), #polTable td:nth-child(2){ width: 13%; }  /* 金额/标准 */
+    #polTable th:nth-child(3), #polTable td:nth-child(3){ width: 24%; }  /* 申请条件 */
+    #polTable th:nth-child(4), #polTable td:nth-child(4){ width: 15%; }  /* 材料 */
+    #polTable th:nth-child(5), #polTable td:nth-child(5){ width: 17%; }  /* 截止 */
+    #polTable th:nth-child(6), #polTable td:nth-child(6){ width: 15%; }  /* 互斥 */
+  }
+
+  /* 互斥徽标要允许折行。
+     .badge 在 base.css 里是 white-space:nowrap + 固定 22px 高，而
+     「与「国家励志奖学金」互斥」有 12 个中文字，实测宽 168px，
+     比单元格可用宽度（171 - 32 padding = 139px）还宽 13px ——
+     右边缘被硬生生切掉，"互斥"两个字看不全。
+     这里只放宽这一处：允许折行、高度自适应，徽标变两行但仍然完整。 */
+  #polTable td.excl .badge{
+    height: auto; min-height: 22px;
+    white-space: normal; line-height: 1.45;
+    padding: 4px 9px;
+    margin-bottom: 4px;
+  }
+  #hitTable{ min-width: 720px; }
+  #hitTable td:first-child{ min-width: 150px; }
+</style>
+</head>
+<body>
+
+<div class="shell">
+  <aside class="nav"></aside>
+
+  <main class="page">
+    <div class="pagehead">
+      <h1>知识库与政策</h1>
+      <p>搜索办事指南与资助政策，核对回答引用的材料。</p>
+    </div>
+
+    <!-- 页面级提示条：App.banner 写入，空字符串时由 base.css 的 :empty 隐藏 -->
+    <div class="banner" id="banner"></div>
+
+    <!-- ============ 一、检索 ============ -->
+    <div class="panel">
+      <h2>
+        检索
+        <span class="hint" id="kbInfo">读取中…</span>
+        <span class="grow"></span>
+        <span class="hint" id="engineInfo">BM25 打分 · 服务端检索</span>
+      </h2>
+      <div class="bd">
+        <div class="row-2">
+          <input type="text" id="q" class="grow" autocomplete="off"
+                 placeholder="例如：空调 报修 / 缓考 / 助学贷款 / 校园卡丢了">
+          <label for="cat">分类</label>
+          <select id="cat">
+            <option value="">全部</option>
+          </select>
+          <label for="k">返回条数</label>
+          <select id="k">
+            <option value="3">3</option>
+            <option value="5">5</option>
+            <option value="10">10</option>
+          </select>
+          <button class="btn primary" id="go" type="button">检索</button>
+        </div>
+
+        <!-- 分类分布做成可点的 chip：比下拉多一层"库里到底有哪些类、各多少段"
+             的信息，点一下就等于选中并重搜（真检索，不是摆设）。 -->
+        <div class="mt-3" id="catChips"></div>
+
+        <!-- 阈值首屏不写数字：真实阈值由接口给（d.threshold）。
+             v1 在这里写死 12.0，而后端实际 1.2 —— 差 10 倍会把"命中"
+             讲成"未命中"，属于会直接误导用户判断的错误。 -->
+        <div class="hint mt-3" id="thresholdHint">
+          命中阈值由服务端给出：最高分低于阈值的检索结果不算命中，
+          系统会如实说「没查到」，而不是编一段看起来对的话。
+        </div>
+      </div>
+    </div>
+
+    <!-- ============ 二、检索结果 ============ -->
+    <div class="panel">
+      <h2>
+        检索结果
+        <span class="grow"></span>
+        <span class="hint" id="hitInfo">尚未检索</span>
+      </h2>
+      <div class="bd tight">
+        <table class="data" id="hitTable">
+          <thead>
+            <tr>
+              <th class="num">#</th>
+              <th>来源文档</th>
+              <th>分类</th>
+              <th>小节</th>
+              <th>匹配度</th>
+              <th>片段（点「展开全文」看整段）</th>
+            </tr>
+          </thead>
+          <tbody id="hitRows">
+            <tr><td class="empty" colspan="6">输入关键词后点「检索」，或直接在输入框里按回车</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- ============ 三、知识库文档 ============
+         文档表与政策表各自整行铺开，不用 .cols 并排：
+         政策表 6 列且条件列是多行列表，并排一半宽会被挤成"一列一个字"。 -->
+    <div class="panel">
+      <h2>
+        知识库文档
+        <span class="hint">每篇切成的片段，就是检索的最小单位</span>
+        <span class="grow"></span>
+        <span class="hint" id="docInfo">—</span>
+      </h2>
+      <div class="bd tight">
+        <table class="data">
+          <thead>
+            <tr>
+              <th>文档</th>
+              <th>分类</th>
+              <th class="num">片段数</th>
+              <th>导入时间</th>
+            </tr>
+          </thead>
+          <tbody id="docRows">
+            <tr><td class="empty" colspan="4">加载中…</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- ============ 四、政策库（[object Object] 的第二个现场） ============ -->
+    <div class="panel">
+      <h2>
+        政策库
+        <span class="hint">结构化规则，不是一段文章</span>
+        <span class="grow"></span>
+        <span class="hint" id="polInfo">—</span>
+      </h2>
+      <div class="bd tight">
+        <table class="data" id="polTable">
+          <thead>
+            <tr>
+              <th>政策</th>
+              <th>金额/标准</th>
+              <th>申请条件</th>
+              <th>材料</th>
+              <th>截止</th>
+              <th>互斥</th>
+            </tr>
+          </thead>
+          <tbody id="polRows">
+            <tr><td class="empty" colspan="6">加载中…</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="foot">
+      知识库导入与政策维护都在服务端完成；本页只读，不会改动任何资料。
+      政策条款与截止时间以学校正式发文为准。
+    </div>
+  </main>
+</div>
+
+<script src="assets/app.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const banner = $('banner');
+
+let LABELS = {};         // field -> 中文名（渲染政策条件用）
+let POLICY_BY_ID = {};   // policy_id -> 政策对象（把 "P2" 翻译成政策名）
+let POLICIES = [];
+let CATS = {};           // 分类 -> 片段数（来自 /api/stats，用于 chip 与下拉）
+let CUR_Q = '';          // 当前检索词（重渲染时要重新高亮）
+
+// 兜底标签：万一 /api/policies 没带 field_labels，也不让界面上露出
+// field 裸键名（grade / gpa_rank_pct 这种，学生看不懂）
+const LABELS_FALLBACK = {
+  grade: '年级',
+  gpa: '平均学分绩点',
+  gpa_rank_pct: '成绩排名（百分位）',
+  avg_score: '学年平均成绩',
+  discipline: '违纪记录',
+  poverty_certified: '家庭经济困难认定',
+  failed_courses: '不及格课程门数',
+  credits_ok: '学分是否修满',
+  defense_ok: '毕业设计（论文）答辩是否通过',
+  transfer_quota: '转入专业是否有接收名额',
+};
+
+/* ==================== 一、检索 ==================== */
+
+// 关键词高亮。
+// 安全性：先 App.esc 把整段文本转义，再把转义后的关键词也转义后去替换，
+// 顺序不能反 —— 先替换后转义会把用户输入的 <b> 变成真标签（XSS）。
+function highlight(text, q) {
+  const safe = App.esc(text || '');
+  const words = String(q || '').split(/\s+/).filter(w => w.length >= 2);
+  if (!words.length) return safe;
+  let out = safe;
+  words.forEach(w => {
+    const needle = App.esc(w);
+    if (!needle) return;
+    // 关键词里可能有正则元字符（"(" 之类），逐个转义后再构造正则
+    const re = new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+    out = out.replace(re, m => '<mark>' + m + '</mark>');
+  });
+  return out;
+}
+
+/**
+ * 匹配度的条形。
+ *
+ * 为什么不用 App.confBar：confBar 的语义是"0~1 的置信度"，而 BM25 分数
+ * 实际在 1~20 区间，传进去会被 Math.min(1, x) 一律 clamp 成满格 ——
+ * 三条结果的条长得一模一样，条形等于装饰。这里改成相对本次最高分：
+ * 最高分满格、其余按比例，跨结果比"哪段更相关"才有意义。
+ * 数字仍然原样给出（保留 2 位），评委要看真实分数时能看。
+ */
+function scoreBar(score, maxScore) {
+  const s = Number(score);
+  const mx = Number(maxScore);
+  if (!isFinite(s)) return '<span class="hint">—</span>';
+  const pct = (isFinite(mx) && mx > 0) ? (100 * s / mx) : 0;
+  return '<span class="bar"><i style="width:' + Math.max(2, Math.min(100, pct)).toFixed(0) + '%"></i></span>' +
+    '<span class="num-t">' + App.num(s, 2) + '</span>';
+}
+
+function renderHits(d) {
+  const chunks = d.chunks || [];
+  // ↓↓↓ 阈值只从接口取，绝不写死（v1 写死 12.0，后端实际 1.2）
+  const threshold = (d.threshold === undefined || d.threshold === null) ? null : Number(d.threshold);
+  const maxScore = chunks.reduce((m, c) => Math.max(m, Number(c.score) || 0), 0);
+
+  // 阈值文案：接口给了就用真实值，没给就退化成不含数字的说法
+  $('thresholdHint').textContent = threshold === null
+    ? '命中阈值由服务端给出：最高分低于阈值的检索结果不算命中，系统会如实说「没查到」。'
+    : '命中阈值 ' + threshold + '（BM25 分数）。本次最高分 ' + App.num(d.score, 2) +
+      '，' + (d.hit ? '已达到阈值。' : '低于该阈值 —— 下面只列最接近的几段，不算命中。');
+
+  if (d.hit) {
+    $('hitInfo').innerHTML = App.chip('命中', 'ok') +
+      ' <span class="hint">最高匹配度 ' + App.num(d.score, 2) +
+      '（阈值 ' + (threshold === null ? '—' : threshold) + '）</span>';
+  } else if (chunks.length) {
+    $('hitInfo').innerHTML = App.chip('低于阈值', 'warn') +
+      ' <span class="hint">最高匹配度 ' + App.num(d.score, 2) +
+      '，低于阈值 ' + (threshold === null ? '—' : threshold) +
+      '　下面这些只是最接近的几段，仅供参考</span>';
+  } else {
+    $('hitInfo').innerHTML = App.chip('未命中', 'bad') +
+      ' <span class="hint">知识库里没有相关片段</span>';
+  }
+
+  if (!chunks.length) {
+    $('hitRows').innerHTML = App.emptyRow(6, '没有任何片段命中（换个关键词，或知识库还没导入）');
+    return;
+  }
+
+  $('hitRows').innerHTML = chunks.map((c, i) =>
+    '<tr class="expandable">' +
+      '<td class="num">' + (i + 1) + '</td>' +
+      '<td>' + App.esc(c.title || '—') + '</td>' +
+      '<td>' + App.chip(c.category || '—', 'plain') + '</td>' +
+      '<td>' + App.esc(c.section || '—') + '</td>' +
+      '<td class="nowrap">' + scoreBar(c.score, maxScore) + '</td>' +
+      '<td>' +
+        '<div class="chunk">' + highlight(c.text, CUR_Q) + '</div>' +
+        // 显式按钮：整行虽然也能点，但"能点"这件事必须有个看得见的抓手。
+        // 按钮的 click 会冒泡到行上，所以只有一个处理器，不会双重切换。
+        '<button class="btn small row-toggle" type="button" aria-expanded="false">展开全文</button>' +
+      '</td>' +
+    '</tr>').join('');
+}
+
+// 事件委托：结果表会被反复重渲染，逐个绑监听会随次数累积泄漏。
+// 挂在 #hitRows 上一次就够，重渲染不影响。
+$('hitRows').addEventListener('click', e => {
+  const tr = e.target.closest('tr.expandable');
+  if (!tr) return;
+  const open = tr.classList.toggle('open');
+  const chunk = tr.querySelector('.chunk');
+  if (chunk) chunk.classList.toggle('open');
+  const btn = tr.querySelector('.row-toggle');
+  if (btn) {
+    btn.textContent = open ? '收起' : '展开全文';
+    btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  }
+});
+
+async function search() {
+  const q = $('q').value.trim();
+  if (!q) {
+    App.banner(banner, 'warn', '请输入关键词再检索（例如：空调 报修）。');
+    $('q').focus();
+    return;
+  }
+  App.banner(banner, '', '');
+  CUR_Q = q;
+  const btn = $('go');
+  App.setBusy(btn, true, '检索中…');
+  $('hitRows').innerHTML = App.skelRows(3, 6);
+  // 同时把上一轮的结论徽标清掉：否则骨架屏 + 上一轮的"命中 18.07"
+  // 会同时挂在屏幕上，用户会以为新结果已经出来了（状态自相矛盾）。
+  $('hitInfo').innerHTML = '<span class="hint">检索中…</span>';
+  try {
+    const params = ['q=' + encodeURIComponent(q), 'k=' + encodeURIComponent($('k').value)];
+    if ($('cat').value) params.push('category=' + encodeURIComponent($('cat').value));
+    const d = await App.get('/api/kb/search?' + params.join('&'));
+    renderHits(d);
+  } catch (e) {
+    App.banner(banner, 'bad', '检索失败：' + e.message);
+    $('hitRows').innerHTML = App.emptyRow(6, '检索失败：' + e.message);
+    $('hitInfo').textContent = '—';
+  } finally {
+    App.setBusy(btn, false);
+  }
+}
+
+/* ==================== 二、文档清单与统计 ==================== */
+
+async function loadDocs() {
+  $('docRows').innerHTML = App.skelRows(5, 4);
+  try {
+    const d = await App.get('/api/kb/docs');
+    const rows = d.docs || [];
+    $('docInfo').textContent = '共 ' + rows.length + ' 篇';
+    $('docRows').innerHTML = rows.length ? rows.map(x =>
+      '<tr>' +
+        '<td>' + App.esc(x.title || '—') + '</td>' +
+        '<td>' + App.chip(x.category || '—', 'plain') + '</td>' +
+        '<td class="num">' + App.int(x.chunk_count) + '</td>' +
+        '<td class="nowrap hint">' + App.esc(App.t(x.imported_at)) + '</td>' +
+      '</tr>').join('')
+      : App.emptyRow(4, '知识库为空（服务器上执行 python3 -m backend.cli seed 导入）');
+
+    // 检索面板顶部的总览 + 分类下拉/chip：都用 /api/stats 的知识库部分，
+    // 这样"有哪些分类、各多少段"和数据库里的实际分布一致，不靠前端硬编码
+    await loadStats();
+  } catch (e) {
+    $('docRows').innerHTML = App.emptyRow(4, '读取失败：' + e.message);
+    $('docInfo').textContent = '—';
+  }
+}
+
+async function loadStats() {
+  try {
+    const st = await App.get('/api/stats');
+    const kb = st['知识库'] || {};
+    $('kbInfo').textContent = '收录 ' + App.int(kb['文档数']) + ' 篇 / ' +
+      App.int(kb['片段数']) + ' 段，平均片段 ' + App.num(kb['平均片段长度'], 1) + ' 字';
+
+    CATS = kb['分类分布'] || {};
+    const cats = Object.keys(CATS).sort((a, b) => CATS[b] - CATS[a]);
+
+    if (cats.length) {
+      const cur = $('cat').value;
+      $('cat').innerHTML = '<option value="">全部</option>' + cats.map(c =>
+        '<option value="' + App.esc(c) + '">' + App.esc(c) + '（' + CATS[c] + ' 段）</option>').join('');
+      if (cur) $('cat').value = cur;   // 保留用户已经选过的分类
+    }
+    renderCatChips();
+  } catch (e) {
+    // 统计只是"锦上添花"，取不到不影响检索，所以只降级不弹错
+    $('kbInfo').textContent = '—';
+  }
+}
+
+// 分类分布 chip。点一下 = 选中该分类 + 立即重搜（有检索词时），
+// 再点一下已选中的 = 取消筛选。比下拉少两次点击，还能直接看到分布规模。
+function renderCatChips() {
+  const box = $('catChips');
+  const cats = Object.keys(CATS).sort((a, b) => CATS[b] - CATS[a]);
+  if (!cats.length) { box.innerHTML = ''; return; }
+  const cur = $('cat').value;
+  box.innerHTML =
+    '<span class="hint" style="margin-right:8px">分类：</span>' +
+    cats.map(c =>
+      '<span class="chip catchip' + (cur === c ? ' on' : '') + '" data-cat="' + App.esc(c) + '"' +
+      ' role="button" tabindex="0">' + App.esc(c) + ' <span class="hint">' + CATS[c] + '</span></span>'
+    ).join('');
+}
+
+$('catChips').addEventListener('click', e => {
+  const chip = e.target.closest('.catchip');
+  if (!chip) return;
+  const c = chip.dataset.cat || '';
+  // 已选中的再点一次 = 取消（回到"全部"）
+  $('cat').value = ($('cat').value === c) ? '' : c;
+  renderCatChips();
+  if ($('q').value.trim()) search();
+});
+
+// chip 是 role=button + tabindex=0 的 <span>，键盘也要能用（空格/回车触发）
+$('catChips').addEventListener('keydown', e => {
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  const chip = e.target.closest('.catchip');
+  if (!chip) return;
+  e.preventDefault();
+  chip.click();
+});
+
+/* ==================== 三、政策库（[object Object] 修在这里） ==================== */
+
+// exclusive_with 里存的是 policy_id（如 ["P2"]）。
+// 直接显示 "P2" 没人看得懂 —— 先建 id → 政策名 的映射再翻译。
+function exclCell(list) {
+  if (!Array.isArray(list) || !list.length) return '<span class="hint">—</span>';
+  return list.map(id => {
+    const p = POLICY_BY_ID[id];
+    // 映射不到时保留原 id 并写明"未找到"，比静默丢弃更能暴露数据不一致
+    const name = p ? p.name : String(id) + '（未找到该政策）';
+    return App.chip('与「' + name + '」互斥', 'warn');
+  }).join(' ');
+}
+
+async function loadPolicies() {
+  $('polRows').innerHTML = App.skelRows(6, 6);
+  try {
+    const d = await App.get('/api/policies');
+    POLICIES = d.policies || [];
+    // 后端把 field_labels 跟政策一起下发；后端才是权威，覆盖兜底表
+    LABELS = Object.assign({}, LABELS_FALLBACK, d.field_labels || {});
+
+    POLICY_BY_ID = {};
+    POLICIES.forEach(p => { POLICY_BY_ID[p.policy_id] = p; });
+
+    $('polInfo').textContent = '共 ' + POLICIES.length + ' 条';
+    if (!POLICIES.length) {
+      $('polRows').innerHTML = App.emptyRow(6, '政策库为空（服务器上执行 python3 -m backend.cli seed 导入）');
+      return;
+    }
+
+    $('polRows').innerHTML = POLICIES.map(p =>
+      '<tr>' +
+        '<td>' +
+          '<b>' + App.esc(p.name || '—') + '</b>' +
+          // 类别与 policy_id 一起放在政策名下面：类别帮人快速分类（资助/办事），
+          // policy_id 是主键 —— 评委追问"这条对应库里哪行"时能立刻给出来。
+          '<div class="hint">' + App.esc(p.category || '—') +
+            ' · <span class="mono">' + App.esc(p.policy_id || '') + '</span></div>' +
+          // 出处放这里：评委问"这条规则哪来的"，一眼能指
+          (p.source ? '<div class="hint">' + App.esc(p.source) + '</div>' : '') +
+        '</td>' +
+        '<td class="nowrap">' + App.esc(p.amount || '—') + '</td>' +
+        // ↓↓↓ 关键：conditions 是对象数组，必须交给 condUl 渲染。
+        //     v1 的 p.conditions.join('；') 就是 [object Object] 的来源。
+        '<td class="cond">' + App.condUl(p.conditions, LABELS) + '</td>' +
+        // materials 是纯字符串数组 → joinList（语义化顿号，不是 JSON）
+        '<td>' + App.esc(App.joinList(p.materials)) + '</td>' +
+        '<td>' + App.esc(p.deadline || '—') + '</td>' +
+        '<td class="excl">' + exclCell(p.exclusive_with) + '</td>' +
+      '</tr>').join('');
+  } catch (e) {
+    $('polRows').innerHTML = App.emptyRow(6, '读取失败：' + e.message);
+    $('polInfo').textContent = '—';
+  }
+}
+
+/* ==================== 四、绑定与启动 ==================== */
+
+$('go').onclick = search;
+
+// 回车即检索；isComposing 判断是为了中文输入法——
+// 拼音候选框里按回车不能触发检索（学生的第一输入法就是中文）
+$('q').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); search(); }
+});
+
+// 改了分类/条数就重搜（已经搜过关键词才有意义，否则保持安静）
+$('cat').addEventListener('change', () => {
+  renderCatChips();
+  if ($('q').value.trim()) search();
+});
+$('k').addEventListener('change', () => { if ($('q').value.trim()) search(); });
+
+// 先 await 骨架（内部要 await /api/me），再拉业务数据：统一顺序，
+// 避免出现"身份还没读到就渲染"这类竞态。
+(async () => {
+  await App.renderShell('kb.html');
+  loadDocs();
+  loadPolicies();
+})();
+</script>
+</body>
+</html>

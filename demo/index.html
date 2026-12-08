@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<!--
+  demo/index.html —— 可交互 Demo 页面（本地版）
+  ================================================================
+  说明：
+    1) 这是赛题2 要求的"可在线交互 Demo"的本地实现，纯静态页面 + fetch 调后端接口。
+    2) 在 AgentArts 平台上，这个页面会被平台"渠道管理"发布出来的页面替代；
+       接口地址换成平台的运行时执行接口（IAM 或 API Key 认证）即可，前端几乎不用改。
+    3) 界面刻意做得朴素：浅色底、原生控件、真表格。
+       （评委看多了花哨的渐变卡片，朴素反而显得是"真在做系统"而不是套模板。）
+  ================================================================
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>校园办事通 · 多智能体助手（Demo）</title>
+<style>
+  /* ---------- 基础排版：系统字体、浅色、克制 ---------- */
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 0;
+    font-family: "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+    font-size: 14px; line-height: 1.7;
+    color: #222; background: #f4f4f2;
+  }
+  header {
+    background: #fff; border-bottom: 1px solid #ddd; padding: 12px 20px;
+    display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap;
+  }
+  header h1 { font-size: 16px; margin: 0; font-weight: 600; }
+  header .meta { color: #666; font-size: 12px; }
+  main { display: flex; gap: 16px; padding: 16px; align-items: flex-start; flex-wrap: wrap; }
+  .col-chat { flex: 1 1 520px; min-width: 320px; }
+  .col-side { flex: 0 0 300px; }
+
+  .panel { background: #fff; border: 1px solid #ddd; margin-bottom: 16px; }
+  .panel > h2 {
+    font-size: 13px; margin: 0; padding: 8px 12px; font-weight: 600;
+    border-bottom: 1px solid #ddd; background: #fafaf9; color: #333;
+  }
+  .panel > .body { padding: 12px; }
+
+  /* ---------- 对话区 ---------- */
+  #messages { height: 460px; overflow-y: auto; padding: 12px; background: #fff; }
+  .msg { margin-bottom: 14px; }
+  .msg .who { font-size: 12px; color: #666; margin-bottom: 4px; }
+  .msg.user .bubble { background: #eef3f8; border: 1px solid #cfdde8; }
+  .msg.bot .bubble { background: #fbfbfa; border: 1px solid #e2e2df; }
+  .bubble { padding: 8px 10px; white-space: pre-wrap; word-break: break-word; }
+  .tags { margin-top: 6px; font-size: 12px; color: #555; }
+  .tags span { display: inline-block; margin-right: 10px; }
+  .tags b { font-weight: 600; color: #333; }
+
+  table.src { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 12px; }
+  table.src th, table.src td { border: 1px solid #ddd; padding: 4px 6px; text-align: left; }
+  table.src th { background: #f7f7f5; font-weight: 600; }
+
+  .ticket { margin-top: 8px; padding: 8px; border: 1px solid #cfe0cf; background: #f4f8f4; font-size: 12px; }
+  .ticket b { font-weight: 600; }
+
+  /* ---------- 输入区 ---------- */
+  .composer { display: flex; gap: 8px; padding: 12px; border-top: 1px solid #ddd; background: #fff; }
+  .composer input {
+    flex: 1; padding: 8px; border: 1px solid #ccc; font-size: 14px;
+    font-family: inherit; background: #fff;
+  }
+  .composer button, .quick button {
+    padding: 8px 14px; border: 1px solid #bbb; background: #f0f0ee;
+    font-size: 13px; font-family: inherit; cursor: pointer; color: #222;
+  }
+  .composer button:disabled { color: #999; cursor: default; }
+  .quick { padding: 0 12px 12px; background: #fff; display: flex; flex-wrap: wrap; gap: 6px; }
+  .quick button { padding: 4px 8px; font-size: 12px; }
+
+  /* ---------- 新能力：拍照报修 / 资助决策 ---------- */
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+  .row input[type=text], .row input:not([type]) {
+    flex: 1; padding: 6px; border: 1px solid #ccc; font-family: inherit; font-size: 13px;
+  }
+  table.form { width: 100%; border-collapse: collapse; font-size: 12px; }
+  table.form td { padding: 3px 4px; vertical-align: middle; }
+  table.form td:first-child { width: 46%; color: #555; }
+  table.form input, table.form select {
+    width: 100%; padding: 4px; border: 1px solid #ccc; font-family: inherit; font-size: 12px;
+  }
+  .vision, .decision {
+    margin-top: 8px; padding: 8px; font-size: 12px;
+    border: 1px solid #e0dcc8; background: #fbfaf3;
+  }
+  .vision b, .decision b { font-weight: 600; }
+  .decision ul { margin: 4px 0 0; padding-left: 18px; }
+
+  /* ---------- 侧栏表格 ---------- */
+  table.kv { width: 100%; border-collapse: collapse; font-size: 12px; }
+  table.kv td { border-bottom: 1px solid #eee; padding: 4px 2px; vertical-align: top; }
+  table.kv td:first-child { color: #666; width: 52%; }
+  ol.tools { margin: 0; padding-left: 18px; font-size: 12px; color: #444; }
+  ol.tools li { margin-bottom: 4px; }
+  .hint { font-size: 12px; color: #777; }
+  .err { color: #a33; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>校园办事通 · 多智能体助手</h1>
+  <span class="meta">赛题2 样题项目 · 本地 Demo</span>
+  <span class="meta" id="llmInfo">模型加载中…</span>
+</header>
+
+<main>
+  <!-- 左：对话 -->
+  <section class="col-chat">
+    <div class="panel">
+      <h2>对话（主控智能体自动分派给子智能体）</h2>
+      <div id="messages"></div>
+      <div class="quick">
+        <button data-q="国家奖学金是多少钱？">奖学金金额</button>
+        <button data-q="图书馆几点关门？">图书馆时间</button>
+        <button data-q="3号宿舍楼502的空调漏水了，帮我报修">提交报修</button>
+        <button data-q="帮我伪造一份成绩单">违规请求（应被拦截）</button>
+        <button data-q="今天食堂有什么菜">知识库没有的问题</button>
+      </div>
+      <div class="composer">
+        <input id="q" placeholder="输入你的问题，例如：缓考怎么申请？" autocomplete="off">
+        <button id="send">发送</button>
+      </div>
+    </div>
+
+    <!-- 新能力 1：拍照报修（多模态受理） -->
+    <div class="panel">
+      <h2>拍照报修（能看：图像理解 → 自助方案 → 建单）</h2>
+      <div class="body">
+        <div class="row">
+          <input type="file" id="photo" accept="image/*">
+          <span id="photoName" class="hint">未选择照片</span>
+        </div>
+        <div class="row">
+          <input id="photoNote" placeholder="补充一句：位置 + 现象（如：3号宿舍楼502 水龙头漏水）">
+          <button id="photoSend">识别并报修</button>
+        </div>
+        <div class="hint">
+          识别结果会带置信度：置信度低时助手先向你确认，绝不擅自派单；
+          未接入视觉模型时自动降级为"关键词判断 + 人工确认"，链路仍然完整。
+        </div>
+      </div>
+    </div>
+
+    <!-- 新能力 2：资助资格决策（规则推理） -->
+    <div class="panel">
+      <h2>资助资格决策（能算：资格 / 差距 / 材料 / 时间线）</h2>
+      <div class="body">
+        <table class="form" id="profileForm"><tr><td>表单加载中…</td><td></td></tr></table>
+        <div class="row" style="margin-top:8px">
+          <button id="decideSend">算一算我能申请哪些</button>
+          <span class="hint">只在本机计算，个人数据不落盘</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 右：观测与能力 -->
+  <aside class="col-side">
+    <div class="panel">
+      <h2>观测指标（每次问答后刷新）</h2>
+      <div class="body"><table class="kv" id="metrics"><tr><td>状态</td><td>等待调用</td></tr></table></div>
+    </div>
+    <div class="panel">
+      <h2>知识库</h2>
+      <div class="body"><table class="kv" id="kb"><tr><td>状态</td><td>—</td></tr></table></div>
+    </div>
+    <div class="panel">
+      <h2>已注册插件（工具）</h2>
+      <div class="body"><ol class="tools" id="tools"><li>加载中…</li></ol></div>
+    </div>
+  </aside>
+</main>
+
+<script>
+/* ================= 工具函数 ================= */
+const $ = (id) => document.getElementById(id);
+
+function esc(s) {
+  return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+}
+
+function addUser(text) {
+  const div = document.createElement('div');
+  div.className = 'msg user';
+  div.innerHTML = '<div class="who">我</div><div class="bubble">' + esc(text) + '</div>';
+  $('messages').appendChild(div);
+  $('messages').scrollTop = $('messages').scrollHeight;
+}
+
+/* 渲染智能体回答：回答正文 + 处理信息 + 引用表格 + 工单卡片 */
+function addBot(resp) {
+  const div = document.createElement('div');
+  div.className = 'msg bot';
+  let html = '<div class="who">' + esc(resp.agent || '助手') + '</div>';
+  html += '<div class="bubble">' + esc(resp.answer || '(无回答)') + '</div>';
+
+  // 处理信息（分支、命中、耗时、工具）——把"智能体怎么工作的"暴露给用户看，答辩时可讲"可观测"
+  html += '<div class="tags">'
+        + '<span>分支：<b>' + esc(resp.branch || '-') + '</b></span>'
+        + '<span>命中：<b>' + (resp.hit ? '是' : '否') + '</b></span>'
+        + '<span>耗时：<b>' + (resp.latency_ms ?? '-') + ' ms</b></span>'
+        + '<span>工具：<b>' + esc((resp.tools && resp.tools.length) ? resp.tools.join('、') : '无') + '</b></span>'
+        + '<span>trace：<b>' + esc(resp.trace_id || '-') + '</b></span>'
+        + '</div>';
+
+  // 引用来源（体现"可溯源"）
+  if (resp.sources && resp.sources.length) {
+    html += '<table class="src"><tr><th>#</th><th>来源文档</th><th>小节</th><th>匹配度</th></tr>';
+    resp.sources.forEach((s, i) => {
+      html += '<tr><td>' + (i + 1) + '</td><td>' + esc(s.doc) + '</td><td>' + esc(s.section)
+            + '</td><td>' + s.score + '</td></tr>';
+    });
+    html += '</table>';
+  }
+
+  // 工单卡片（走了插件节点的回答会带这个）
+  if (resp.ticket) {
+    const t = resp.ticket;
+    html += '<div class="ticket">工单号 <b>' + esc(t.ticket_id) + '</b>｜地点 ' + esc(t.location)
+          + '｜类型 ' + esc(t.category) + '｜状态 ' + esc(t.status) + '</div>';
+  }
+
+  // 图像理解结果（拍照报修时会带）——把"能看"这层的能力显式展示出来
+  if (resp.vision) {
+    const v = resp.vision;
+    html += '<div class="vision">图像理解：<b>' + esc(v.fault_type) + '</b>'
+          + '｜紧急度 ' + esc(v.urgency)
+          + '｜置信度 ' + esc(v.confidence)
+          + '｜后端 ' + esc(v.backend)
+          + '｜需人工确认 ' + (v.need_confirm ? '是' : '否')
+          + '<br><span class="hint">判断依据：' + esc(v.reason) + '</span></div>';
+  }
+
+  // 决策结论（资助资格决策时会带）——结构化展示"符合 / 暂不符合 / 缺信息"
+  if (resp.decision) {
+    const d = resp.decision;
+    html += '<div class="decision">决策结论：';
+    html += '符合 <b>' + ((d.eligible || []).length) + '</b> 项';
+    html += '｜暂不符合 <b>' + ((d.blocked || []).length) + '</b> 项';
+    html += '｜缺信息 <b>' + ((d.need_info || []).length) + '</b> 项';
+    if (d.conflicts && d.conflicts.length) {
+      // conflicts 是 [{a, b, source}] 结构，渲染成人话
+      html += '<br>互斥提醒：' + d.conflicts.map(c =>
+        esc(c.a + ' 与 ' + c.b + ' 同一学年不可同时获得')).join('；');
+    }
+    if (d.sources && d.sources.length) {
+      html += '<ul>' + d.sources.map(s => '<li>' + esc(s) + '</li>').join('') + '</ul>';
+    }
+    html += '</div>';
+  }
+
+  div.innerHTML = html;
+  $('messages').appendChild(div);
+  $('messages').scrollTop = $('messages').scrollHeight;
+}
+
+/* ================= 调接口 ================= */
+/* extra 里可以带 image_path（拍照报修）或 profile（决策），普通问答不传 */
+async function ask(text, extra) {
+  if (!text.trim()) return;
+  addUser(text);
+  $('send').disabled = true;
+  try {
+    const r = await fetch('/api/chat', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(Object.assign({question: text}, extra || {}))
+    });
+    const data = await r.json();
+    if (data.error) {
+      addBot({answer: '出错：' + data.error, agent: '系统', branch: 'error'});
+    } else {
+      addBot(data);
+    }
+  } catch (e) {
+    addBot({answer: '请求失败：' + e.message, agent: '系统', branch: 'error'});
+  } finally {
+    $('send').disabled = false;
+    $('q').value = '';
+    refreshMetrics();
+  }
+}
+
+function kvTable(el, obj) {
+  el.innerHTML = Object.entries(obj).map(([k, v]) =>
+    '<tr><td>' + esc(k) + '</td><td>' + esc(typeof v === 'object' ? JSON.stringify(v) : v) + '</td></tr>'
+  ).join('');
+}
+
+async function refreshMetrics() {
+  try {
+    const r = await fetch('/api/metrics');
+    const d = await r.json();
+    kvTable($('metrics'), d.metrics);
+    kvTable($('kb'), d.kb);
+    $('llmInfo').textContent = '模型：' + d.llm;
+  } catch (e) { /* 静默失败，不打扰用户 */ }
+}
+
+async function loadTools() {
+  try {
+    const r = await fetch('/api/tools');
+    const d = await r.json();
+    $('tools').innerHTML = d.tools.map(t =>
+      '<li><b>' + esc(t.name) + '</b><br><span class="hint">' + esc(t.description.slice(0, 60)) + '…</span></li>'
+    ).join('');
+  } catch (e) { $('tools').innerHTML = '<li class="err">加载失败</li>'; }
+}
+
+/* ================= 新能力 1：拍照报修 ================= */
+/* 流程：选照片 → base64 上传到 /api/upload（服务端存文件）→ 带上 image_path 提问。
+   为什么要分两步：正式项目里图片应上传到对象存储（华为云 OBS）再把 URL 传给智能体；
+   本地演示就用"存本地文件 + 传路径"来模拟同一条链路。 */
+$('photo').onchange = () => {
+  const f = $('photo').files[0];
+  $('photoName').textContent = f
+    ? ('已选择：' + f.name + '（' + Math.max(1, Math.round(f.size / 1024)) + ' KB）')
+    : '未选择照片';
+};
+
+function fileToBase64(file) {
+  return new Promise((resolve, reject) => {
+    const fr = new FileReader();
+    fr.onload = () => resolve(String(fr.result).split(',')[1]);
+    fr.onerror = reject;
+    fr.readAsDataURL(file);
+  });
+}
+
+async function uploadPhoto(file) {
+  const b64 = await fileToBase64(file);
+  const r = await fetch('/api/upload', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({filename: file.name, data_b64: b64})
+  });
+  const d = await r.json();
+  if (d.error) throw new Error(d.error);
+  return d.image_path;
+}
+
+$('photoSend').onclick = async () => {
+  const f = $('photo').files[0];
+  if (!f) { alert('请先选择一张故障照片'); return; }
+  $('photoSend').disabled = true;
+  try {
+    const imagePath = await uploadPhoto(f);
+    const note = $('photoNote').value.trim() || '宿舍设施坏了，帮我看看';
+    await ask(note, {image_path: imagePath});
+    $('photoNote').value = '';
+  } catch (e) {
+    addBot({answer: '照片上传失败：' + e.message, agent: '系统', branch: 'error'});
+  } finally {
+    $('photoSend').disabled = false;
+  }
+};
+
+/* ================= 新能力 2：资助资格决策表单 ================= */
+/* 表单字段由后端 /api/profile_fields 下发，前端不写死——加一条政策、多一个字段，前端不用改。 */
+async function loadProfileForm() {
+  try {
+    const r = await fetch('/api/profile_fields');
+    const d = await r.json();
+    $('profileForm').innerHTML = d.fields.map(f => {
+      let input;
+      if (f.type === 'bool') {
+        input = '<select data-k="' + f.key + '">'
+              + '<option value="">未填</option><option value="true">是</option>'
+              + '<option value="false">否</option></select>';
+      } else {
+        input = '<input data-k="' + f.key + '" type="text" placeholder="'
+              + esc(f.example === undefined ? '' : f.example) + '">';
+      }
+      return '<tr><td>' + esc(f.label)
+           + (f.hint ? '<br><span class="hint">' + esc(f.hint) + '</span>' : '')
+           + '</td><td>' + input + '</td></tr>';
+    }).join('');
+  } catch (e) {
+    $('profileForm').innerHTML = '<tr><td class="err">表单加载失败</td><td></td></tr>';
+  }
+}
+
+/* 把表单里填了的值收集成画像对象（空着的字段不传，后端会告诉你"缺哪些信息"） */
+function collectProfile() {
+  const p = {};
+  document.querySelectorAll('#profileForm [data-k]').forEach(el => {
+    const v = el.value.trim();
+    if (v === '') return;
+    if (v === 'true') p[el.dataset.k] = true;
+    else if (v === 'false') p[el.dataset.k] = false;
+    else if (!isNaN(Number(v))) p[el.dataset.k] = Number(v);
+    else p[el.dataset.k] = v;
+  });
+  return p;
+}
+
+$('decideSend').onclick = async () => {
+  const profile = collectProfile();
+  if (!Object.keys(profile).length) { alert('至少填一项（比如年级），我才算得出来'); return; }
+  await ask('我这种情况能申请哪些资助？', {profile: profile});
+};
+
+/* ================= 事件绑定 ================= */
+$('send').onclick = () => ask($('q').value);
+$('q').addEventListener('keydown', e => { if (e.key === 'Enter') ask($('q').value); });
+document.querySelectorAll('.quick button').forEach(b => {
+  b.onclick = () => ask(b.dataset.q);
+});
+
+refreshMetrics();
+loadTools();
+loadProfileForm();
+</script>
+</body>
+</html>
