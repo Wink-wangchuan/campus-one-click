@@ -67,7 +67,7 @@ Windows PowerShell 里把 `CAMPUS_STORAGE=sqlite` 换成先执行
 | 服务名 | `campus-agent.service`（用户级 systemd，已 enable，开机自启） |
 | 数据文件 | `data/campus.db`（SQLite，含知识库/政策/工单/观测/评估/账号） |
 | 账号 | 服务器上有 2 个：学生 `2535102030243`、管理员 `houqin`；**初始密码在服务器的 `~/work/ict-campus-agent/初始账号.txt`（600 权限，不进代码库）** |
-| 视觉模型 | 代码支持 OpenAI 兼容视觉接口（默认 `deepseek-v4-flash-vision-exp`）。**当前服务器上的保险箱条目是在另一台机器加密的，systemd-creds 解不开（`/api/health` 会如实显示“未接入”），实际运行在“关键词判断 + 强制人工确认”降级路径**。在目标机重新 `python3 keybox.py set VISION_API_KEY` 后即可启用真实识别。详见「六·六」 |
+| 视觉模型 | 部署实例已接入本地 Ollama `qwen3-vl:8b`（`VISION_BASE_URL=http://127.0.0.1:11434/v1`），照片不上传外部 API；未配置模型时自动降级为“关键词判断 + 强制人工确认”。详见「六·六」 |
 | 日志 | `journalctl --user -u campus-agent -f` |
 
 看服务器上的初始密码（在服务器本机执行，密码不会经过任何聊天/日志）：
