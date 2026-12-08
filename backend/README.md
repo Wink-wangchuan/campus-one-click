@@ -52,7 +52,7 @@ Windows PowerShell 里把 `CAMPUS_STORAGE=sqlite` 换成先执行
 
 - 学生从首页进入智能问答、资助判定、设施报修或本人报修进度。首次提交照片时保存识别结论，低置信度时由提交人核对。一个照片上传只能形成一张工单。
 - 管理员可以看历史工单和运维记录。学生只能查本人在新版提交的工单和照片。缺少归属字段的历史记录保存在库中，由管理员查看。
-- 在隔离环境运行 `python -m unittest discover -s backend/tests -v` 和 `node backend/tools/ui_selfcheck.mjs backend/ui`。HTTP 自测会创建工单和上传记录，适用于测试地址。
+- 在隔离环境运行 `python -m unittest discover -s backend/tests -v` 和 `node backend/tools/ui_check.mjs backend/ui`。HTTP 自测会创建工单和上传记录，适用于测试地址。
 - 升级已有服务时，先用 SQLite 的在线备份功能备份数据库，再更新程序文件并重启服务。启动时自动补齐字段和索引，服务器的 DB、上传目录、账号文件和模型配置沿用现有内容。部署在 HTTPS 反向代理后时，可配置 `CAMPUS_SECURE_COOKIE=1`。
 
 ---
@@ -183,8 +183,8 @@ curl -s -X POST http://100.96.0.100:21035/api/logout -b /tmp/c.txt   # 退出
 | 观测与评估 | `/ops.html` | 证据：指标、处理分布、调用链、决策留痕、上传记录、一键跑评估、**账号与登录记录**（管理员专属） |
 | 状态页 | `/status` | 朴素表格，运维/答辩时快速看一眼各表行数 |
 
-设计取向（与项目其余部分一致）：**朴素浅色 + 系统字体 + 原生控件 + 真表格**，
-不引任何 CDN（断网也能渲染），链接悬停无视觉反馈，数字用 `tabular-nums` 对齐。
+设计取向：**雾面玻璃 + 横向导航 + 移动端底部 Dock**。柔和极光底、单一青绿强调色、
+克制的阴影与留白；不引任何 CDN（断网也能渲染），链接悬停只用颜色/透明度变化，不加下划线。
 
 **身份来自登录账号，界面上没有"身份开关"**：顶栏只显示"当前账号 + 角色 + 退出"。
 之前那版有个学生端/管理端切换按钮（存在 localStorage 里），谁都能改 —— 已经删掉，
@@ -194,19 +194,19 @@ curl -s -X POST http://100.96.0.100:21035/api/logout -b /tmp/c.txt   # 退出
 
 ```
 backend/ui/
-├── login.html                    登录页（独立版式：卡片居中，不要顶栏/导航）
+├── login.html                    登录页（居中玻璃卡片，无顶栏/导航）
 ├── index.html / chat.html / repair.html / tickets.html / decide.html / kb.html / ops.html
 └── assets/
-    ├── base.css   朴素浅色的样式与令牌（圆角 6/4/3、字号阶梯、状态徽标、置信条）
-    └── app.js     公共骨架：顶栏（含账号与退出）、导航（按身份过滤）、接口封装、格式化
+    ├── ui.css   设计系统：玻璃令牌、极光底、深浅主题、响应式与组件
+    └── ui.js    公共层：顶栏/Dock、接口封装、格式化、Toast/抽屉/弹窗
 ```
 
 界面自检（node 零依赖，只读不改）：
 
 ```bash
-node backend/tools/ui_selfcheck.mjs backend/ui
-# 检查：每页内联脚本语法（一处语法错=整页按钮全死）、无外网依赖、
-#        没有阻塞式弹窗、CSS 注释配平、页面用到的类名都有样式
+node backend/tools/ui_check.mjs backend/ui
+# 检查：每页内联脚本语法、viewport/标题/favicon、无外网依赖、
+#        无阻塞式弹窗、旧版前端痕迹、CSS 令牌与注释配平
 ```
 
 改完前端只要刷新浏览器即生效（服务端对静态文件做了 mtime 缓存），不用重启服务。

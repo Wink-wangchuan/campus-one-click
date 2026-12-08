@@ -1,464 +1,203 @@
 <!DOCTYPE html>
-<!--
-  backend/ui/tickets.html —— 工单管理（"能办"这层的后半段）· v3
-  ================================================================
-  这一页要证明的不是"能显示工单"，而是"数据真的在库里、状态真的能改"：
-    · 列表支持按状态/类型过滤（过滤是数据库查询，不是前端筛数组）
-    · 点一行看详情：描述、照片、识别结论、完整状态流转历史
-    · 状态流转：已受理 → 派单中 → 已完工 / 已取消，每次流转留一条事件
-  流转按钮只对"管理员"身份显示；真正的拦截在服务端，前端隐藏只是
-  为了让操作员对着点不动的按钮发呆。
-
-  ⚠️ 三条"上一轮修对、这一轮不能退化"的实现（换皮最容易压坏的就是它们）：
-
-  1. **先 await renderShell 再渲染业务内容。**
-     renderShell 内部要 await /api/me 才把身份写进 App.me()。v2 曾经不等，
-     列表照样能出来，但点开详情时 App.me() 还是 null —— 管理员被当成学生，
-     推进按钮根本不渲染。这是真发生过的 bug，不是理论风险。
-
-  2. **推进按钮是两段式确认。**
-     第一次点只"武装"：按钮文案变成「确认推进到 X」、高亮成主色、
-     上方出现待确认提示条；再点同一按钮才真的 POST。
-     不用 window.confirm：它会阻塞页面，自动化脚本和答辩演示里都可能点不掉。
-     选择器固定为 #ops button[data-to] / #cancelArm（自动化脚本依赖它）。
-
-  3. **换工单必须重置武装状态。**
-     v2 后期修的：点过 A 再点 B 时，A 会一直停在已武装的高亮状态，
-     用户以为两个都在等确认。现在 showDetail() 一进来就 reset。
-
-  v3 相对 v2 的结构改动：
-    · 列表与详情不再左右挤。v2 是「列表 + 340px 粘性详情侧栏」，在 v3 的
-      字号和留白下 340px 只够放键值表，流转历史那张 3 列表会被压成一列
-      一个字。现在列表拿整行（7 列读起来很舒服），详情放在列表下方整行
-      展开，内部再分左右：左「工单本体」右「流转历史 + 操作区」。
-      窄屏时这两列自然堆叠（见 .dt-grid 的断点）。
-    · 点一行后详情会在视口外时自动滚进来（scrollIntoView block:nearest），
-      这样"详情在下方"不会变成"点了没反应"。
-    · 筛选条从三个竖排 label 改成一行工具条，和表格同宽对齐。
-  ================================================================
--->
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>报修工单 · 校园办事通</title>
-<link rel="icon" type="image/png" sizes="64x64" href="/assets/campus-favicon.png">
-<link rel="stylesheet" href="assets/base.css">
-<style>
-  /* ---------- 筛选工具条 ----------
-     一行放完：三个下拉 + 刷新 + 右侧计数。用 flex + align-items:center
-     而不是 v2 的 align-items:flex-end + 绝对定位标签：v3 的控件高度统一
-     是 36px，label 放在控件上方会把整条撑高一行、和下面的表格间距发虚。 */
-  .filterbar{
-    display: flex; gap: var(--sp-3); align-items: center; flex-wrap: wrap;
-  }
-  .filterbar .fld{
-    display: flex; align-items: center; gap: var(--sp-2); min-width: 0;
-  }
-  .filterbar .fld > label{
-    font-size: var(--text-sm); color: var(--text-muted);
-    white-space: nowrap; font-weight: 500;
-  }
-  .filterbar .fld > select{ width: auto; min-width: 112px; }
-  .filterbar .grow{ flex: 1 1 auto; min-width: 0; }
-  .filterbar #stat{
-    font-size: var(--text-sm); color: var(--text-muted);
-    white-space: nowrap; font-variant-numeric: tabular-nums;
-  }
-  @media (max-width: 720px){
-    /* 手机上把 label 塞进控件上方：一行放不下三个「状态/类型/条数」 */
-    .filterbar{ gap: var(--sp-2); }
-    .filterbar .fld{ flex: 1 1 140px; flex-direction: column; align-items: stretch; gap: 4px; }
-    .filterbar .fld > select{ width: 100%; }
-    .filterbar #stat{ flex: 1 1 100%; order: 9; }
-  }
-
-  /* ---------- 列表里几个"折行就难读"的列 ----------
-     工单号会在连字符处断成 "BX20260928-" / "0001"，「水电」会断成两行的
-     一个字，时间被折成日期+时间两行。7 列挤在一起时这些全都会发生，
-     所以给它们 nowrap，让 .table-wrap 去横向滚，而不是把内容压碎。 */
-  #rows td:nth-child(1),
-  #rows td:nth-child(3),
-  #rows td:nth-child(4),
-  #rows td:nth-child(6),
-  #rows td:nth-child(7){ white-space: nowrap; }
-
-  /* ---------- 详情：左本体 / 右历史+操作 ----------
-     为什么把详情放到列表下方并整行展开：流转历史是一张 3 列表
-     （时间 / 状态变化 / 说明），塞进 340px 的侧栏里会被压成一列一个字。
-     v3 的内容区很宽，应该用掉它，而不是把信息挤进细长条。
-     左列给 420px 上限（够放下较长的现象描述并舒服地折行），
-     剩下的宽度全给右侧历史表。 */
-  .dt-grid{
-    display: grid; gap: var(--sp-5); align-items: start;
-    grid-template-columns: minmax(0, 420px) minmax(0, 1fr);
-  }
-  /* 栅格子项默认 min-width:auto，长工单号/长描述会把右列顶出容器 */
-  .dt-grid > *{ min-width: 0; }
-  @media (max-width: 1100px){
-    .dt-grid{ grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); }
-  }
-
-  /* 没选中任何工单时的引导：做成一条不占高度的横条。
-     v2 是一个 200px 高的空盒子 + 一句"请选择工单"，在 v3 的大留白下
-     就是一片空白。 */
-  .pick{
-    display: flex; align-items: center; gap: var(--sp-3);
-    padding: var(--sp-5);
-    border: 1px dashed var(--border-strong);
-    border-radius: var(--r-md);
-    background: var(--surface-2);
-    font-size: var(--text-sm); color: var(--text-muted);
-  }
-  .pick .ico{
-    flex: 0 0 auto; font-size: 18px; line-height: 1; opacity: .55;
-  }
-
-  /* 详情里的分区小标题：比面板 h2（15px/600，带分隔线）更轻，
-     因为它是同一个面板内部的分组，不应该和面板标题抢层级。 */
-  .subhead{
-    display: flex; align-items: center; gap: var(--sp-2);
-    margin-bottom: var(--sp-2);
-    font-size: var(--text-sm); font-weight: 600; color: var(--text-secondary);
-  }
-
-  /* 流转历史：时间列不折行（19 个字符的绝对时间折断后会占两行），
-     说明列吃掉剩余宽度。 */
-  #evTable td:first-child{ white-space: nowrap; }
-
-  /* 待确认提示条：只在已武装时出现，颜色提示"还没真的执行"。
-     base.css 的 .banner:empty{display:none} 已经能隐藏空条，
-     但仍需要 .on 控制间距（空 div 被隐藏后 margin 也就不算了，
-     所以这里其实只留一个 display 兜底）。 */
-  #armBar{ display: none; }
-  #armBar.on{ display: flex; }
-
-  /* 操作区按钮：目标状态按钮等宽，武装后文案变长（「确认推进到 派单中」），
-     用 min-width 让它在两种文案下宽度一致，避免点击时按钮跳动、
-     连点两次的第二次点空。 */
-  #ops button[data-to]{ min-width: 132px; }
-
-  /* 终态工单没有可推进目标时的说明条 */
-  .termnote{
-    display: flex; align-items: center; gap: var(--sp-2);
-    padding: var(--sp-3) var(--sp-4);
-    border-radius: var(--r-md);
-    background: var(--surface-2); border: 1px solid var(--border);
-    font-size: var(--text-sm); color: var(--text-muted);
-  }
-</style>
+<title>工单 · 校园办事通</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='11' fill='%231f7a63'/%3E%3Cpath d='M10 21h6.2l2.6-7 4.2 13 2.4-6H30' stroke='white' stroke-width='2.4' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/ui.css">
+<script>(function(){try{var m=localStorage.getItem('mist-theme')||'auto';var d=window.matchMedia('(prefers-color-scheme: dark)').matches;document.documentElement.setAttribute('data-theme',m==='auto'?(d?'dark':'light'):m);}catch(e){}})();</script>
 </head>
 <body>
+<a class="skip" href="#main">跳到主要内容</a>
+<header id="topbar"></header>
 
-<div class="shell">
-  <aside class="nav"></aside>
+<main class="page" id="main">
+  <div class="wrap">
+    <section class="pagehead">
+      <div>
+        <p class="eyebrow">Tickets</p>
+        <h1>报修工单</h1>
+        <p class="lede">看受理、派单、完工进度。学生账号只读；管理员可以推进状态并留下处理备注。</p>
+      </div>
+      <div class="head-actions">
+        <span class="badge plain" id="countBadge">—</span>
+        <button class="btn small" id="refreshBtn" type="button">刷新</button>
+      </div>
+    </section>
 
-  <main class="page">
-    <div class="pagehead">
-      <h1>报修工单</h1>
-      <p>按状态或故障类型筛选工单，查看受理、派单与完工记录。</p>
-    </div>
-
-    <div class="banner" id="banner"></div>
-
-    <!-- ========== 筛选 ========== -->
-    <div class="panel">
-      <h2>筛选
-        <span class="hint">过滤条件是真的传给数据库的（/api/tickets?status=...&amp;category=...）</span>
-      </h2>
-      <div class="bd">
-        <div class="filterbar">
-          <div class="fld">
-            <label for="fStatus">状态</label>
-            <select id="fStatus">
-              <option value="">全部</option><option>已受理</option><option>派单中</option>
-              <option>已完工</option><option>已取消</option>
-            </select>
-          </div>
-          <div class="fld">
-            <label for="fCategory">类型</label>
-            <select id="fCategory">
-              <option value="">全部</option><option>水电</option><option>门锁</option><option>家具</option>
-              <option>网络</option><option>空调</option><option>其他</option>
-            </select>
-          </div>
-          <div class="fld">
-            <label for="fLimit">条数</label>
-            <select id="fLimit"><option>20</option><option>50</option><option>100</option></select>
-          </div>
-          <button class="btn" id="refresh" type="button">刷新</button>
-          <span class="grow"></span>
-          <span id="stat">—</span>
+    <section class="glass panel">
+      <header class="panel-head">
+        <h2>工单列表</h2>
+        <div class="head-actions">
+          <div class="chips" id="statusChips"></div>
+          <select id="categorySel" style="width:auto;min-width:110px;height:32px" aria-label="按类型筛选">
+            <option value="">全部类型</option>
+            <option>水电</option><option>网络</option><option>空调</option>
+            <option>门锁</option><option>家具</option><option>其他</option>
+          </select>
         </div>
-      </div>
-    </div>
+      </header>
+      <div class="panel-body tight" id="listBox"><div class="skel skel-line"></div></div>
+    </section>
+  </div>
+</main>
 
-    <!-- ========== 列表 ========== -->
-    <div class="panel">
-      <h2>工单列表 <span class="hint">点一行，下方会展开这张工单的完整详情</span></h2>
-      <div class="bd tight">
-        <table class="data">
-          <thead><tr>
-            <th>工单号</th><th>地点</th><th>类型</th><th>紧急度</th><th>状态</th>
-            <th>来源</th><th>创建时间</th>
-          </tr></thead>
-          <tbody id="rows"></tbody>
-        </table>
-      </div>
-    </div>
+<nav id="dock"></nav>
+<div id="toastHost" class="toast-host"></div>
 
-    <!-- ========== 详情 ========== -->
-    <div class="panel" id="detailPanel">
-      <h2>工单详情 <span class="hint" id="detailId"></span></h2>
-      <div class="bd" id="detail">
-        <div class="pick">
-          <span class="ico">↑</span>
-          <span>从上面的列表点一行。详情会在这里展开：现象描述、照片、识别结论、
-            完整流转历史；管理员还可以把工单推进到下一个状态。</span>
-        </div>
-      </div>
-    </div>
-  </main>
-</div>
-
-<script src="assets/app.js"></script>
+<script src="assets/ui.js"></script>
 <script>
-/* ================= 工单管理逻辑 ================= */
+(function () {
+  'use strict';
+  var M = window.Mist;
+  var user = null;
+  var status = '';
+  var category = '';
+  var listBox = document.getElementById('listBox');
+  var countBadge = document.getElementById('countBadge');
 
-const $ = (id) => document.getElementById(id);
-const banner = $('banner');
-
-let current = null;        // 当前选中的工单（保留引用，便于流转后按 id 重取）
-let armed = null;          // 已"武装"的目标状态：第一次点按钮只武装，第二次才执行
-
-function qs() {
-  const p = [];
-  if ($('fStatus').value) p.push('status=' + encodeURIComponent($('fStatus').value));
-  if ($('fCategory').value) p.push('category=' + encodeURIComponent($('fCategory').value));
-  p.push('limit=' + $('fLimit').value);
-  return '/api/tickets?' + p.join('&');
-}
-
-async function load() {
-  $('rows').innerHTML = App.skelRows(5, 7);
-  try {
-    const d = await App.get(qs());
-    const rows = d.tickets || [];
-    $('stat').textContent = '本次查出 ' + rows.length + ' 张（数据库查询，按创建时间倒序）';
-    $('rows').innerHTML = rows.length ? rows.map(t =>
-      '<tr class="clickable" data-id="' + App.esc(t.ticket_id) + '"' +
-        (current && current.ticket_id === t.ticket_id ? ' aria-selected="true"' : '') + '>' +
-      '<td class="mono"><button type="button" class="btn small ticket-open" data-id="' +
-      App.esc(t.ticket_id) + '">' + App.esc(t.ticket_id) + '</button></td>' +
-      '<td>' + App.esc(t.location) + '</td>' +
-      '<td>' + App.esc(t.category) + '</td>' +
-      '<td>' + App.esc(t.urgency) + '</td>' +
-      '<td>' + App.badge(t.status) + '</td>' +
-      '<td>' + (t.source === 'photo' ? App.chip('照片', 'info') : '<span class="hint">文字</span>') + '</td>' +
-      // 「更新时间」不在这里重复：详情面板里有，列表多一列会把内容压碎
-      '<td class="num-t">' + App.t(t.created_at) + '</td></tr>').join('')
-      : App.emptyRow(7, '没有符合条件的工单（换个筛选条件，或先去「拍照报修」提一张）');
-    document.querySelectorAll('#rows tr.clickable').forEach(tr => {
-      tr.onclick = e => {
-        if (!e.target.closest('button')) showDetail(tr.dataset.id);
-      };
-    });
-    document.querySelectorAll('#rows .ticket-open').forEach(btn => {
-      btn.onclick = () => showDetail(btn.dataset.id);
-    });
-  } catch (e) {
-    $('rows').innerHTML = App.emptyRow(7, '读取失败：' + e.message);
-  }
-}
-
-/* 流转历史小表。事件里 old_status 为空表示"建单"这一条，
-   用 → 连起来看比两列更直观。 */
-function eventsTable(events) {
-  const body = (events || []).length
-    ? events.map(e =>
-        '<tr><td class="num-t">' + App.t(e.created_at, true) + '</td>' +
-        '<td>' + (e.old_status ? App.esc(e.old_status) + ' → ' : '') +
-          '<b>' + App.esc(e.new_status) + '</b></td>' +
-        '<td>' + App.esc(e.note || '—') + '</td></tr>').join('')
-    : App.emptyRow(3, '暂无流转记录');
-  return '<table class="data" id="evTable">' +
-    '<thead><tr><th>时间</th><th>状态变化</th><th>说明</th></tr></thead>' +
-    '<tbody>' + body + '</tbody></table>';
-}
-
-/* 识别结论块：置信度用 App.confBar，低置信度整块变橙 —— 这是"该人工确认"的信号 */
-function visionBlock(v) {
-  if (!v || !v.fault_type) return '';
-  return '<div class="result' + (v.need_confirm ? ' warn' : '') + ' mt-3">' +
-    '<div class="rt">视觉识别结论</div>' +
-    '故障类型 <b>' + App.esc(v.fault_type) + '</b>　紧急度 ' + App.esc(v.urgency) +
-    '<br>置信度 ' + App.confBar(v.confidence) +
-    '　识别方式 ' + App.chip(v.backend || '—', 'info') +
-    '<div class="hint mt-2">依据：' + App.esc(v.reason || '—') + '</div>' +
-    (v.need_confirm ? '<div class="hint">置信度偏低，建议人工复核后再派单。</div>' : '') +
-    '</div>';
-}
-
-async function showDetail(id) {
-  armed = null;                                  // 换工单一定重置待确认状态
-  const dbox = $('detail');
-  dbox.innerHTML = '<div class="skel-rows">' +
-    '<span class="skel w80"></span><span class="skel w60"></span>' +
-    '<span class="skel w80"></span><span class="skel card"></span></div>';
-  try {
-    const t = await App.get('/api/tickets/' + encodeURIComponent(id));
-    current = t;
-    // 「当前状态」用徽标而不是拼进标题文字：标题里三种状态颜色分不出来，
-    // 而状态是这一屏最该一眼看到的信息
-    $('detailId').innerHTML = App.esc(t.ticket_id) + '　当前 ' + App.badge(t.status);
-
-    const v = t.vision || {};
-    const imgName = t.image_path ? t.image_path.split(/[\\/]/).pop() : '';
-
-    // ---- 左：工单本体 ----
-    let left = '<dl class="kvlist">' +
-      '<dt>地点</dt><dd>' + App.esc(t.location) + '</dd>' +
-      '<dt>类型 / 紧急度</dt><dd>' + App.esc(t.category) + ' / ' + App.esc(t.urgency) + '</dd>' +
-      '<dt>状态</dt><dd>' + App.badge(t.status) + '</dd>' +
-      '<dt>现象描述</dt><dd>' + App.esc(t.description || '—') + '</dd>' +
-      '<dt>联系方式</dt><dd>' + App.esc(t.contact || '未留') + '</dd>' +
-      '<dt>来源</dt><dd>' + (t.source === 'photo' ? '照片报修' : '文字报修') + '</dd>' +
-      '<dt>创建</dt><dd class="num-t">' + App.t(t.created_at, true) + '</dd>' +
-      '<dt>更新</dt><dd class="num-t">' + App.t(t.updated_at, true) + '</dd>' +
-      '</dl>' + visionBlock(v);
-
-    if (imgName) {
-      left += '<div class="mt-3"><img class="thumb-big" src="/uploads/' +
-        encodeURIComponent(imgName) + '" alt="故障照片">' +
-        '<div class="hint mt-2">服务端保存的照片：' + App.esc(imgName) + '</div></div>';
-    }
-
-    // ---- 右：流转历史 + 操作区 ----
-    // 小标题用 .sechead 里那套「15px / 600 字重」的量级：详情面板内部的分区
-    // 标题就该比页面 h1 和面板 h2 都轻一档，否则一块详情里出现三层一样重的标题。
-    let right = '<div class="subhead">流转历史</div>' +
-      eventsTable(t.events);
-
-    // 操作区：只有管理员渲染按钮。
-    // 这里的 App.me() 依赖 renderShell 已经把 /api/me 拿回来 —— 页面入口
-    // 是 await renderShell 之后才 load() 的，所以这里不会是 null。
-    const me = App.me();
-    if (me && me.role === '管理员') {
-      const nxt = t.next_statuses || [];
-      right += '<div class="banner warn" id="armBar"></div>' +
-        '<div class="formbar mt-3" id="ops">' + (nxt.length
-          ? '<span class="hint">推进到：</span>' + nxt.map(s =>
-              '<button class="btn small" type="button" data-to="' + App.esc(s) + '">' + App.esc(s) + '</button>'
-            ).join('') +
-            '<button class="btn small ghost" type="button" id="cancelArm" style="display:none">取消</button>'
-          : '<span class="termnote">终态工单（已完工 / 已取消）不再流转。</span>') +
-        '</div>' +
-        (nxt.length ? '<div class="hint mt-2">点一下会变成「确认推进到 X」，再点一下才真的执行 —— 避免误点。</div>' : '');
-    } else {
-      right += '<div class="result mt-3">' +
-        '<div class="rt">报修进度</div>' +
-        '工单由后勤人员处理。可在这里查看每次状态更新。' +
-        '</div>';
-    }
-
-    dbox.innerHTML = '<div class="dt-grid">' +
-      '<div class="dt-main">' + left + '</div>' +
-      '<div class="dt-side">' + right + '</div>' +
-      '</div>';
-    wireOps(t);
-
-    // 选中行高亮（列表自己重绘时也会读 current 复原，这里同步一次）
-    document.querySelectorAll('#rows tr.clickable').forEach(tr => {
-      tr.setAttribute('aria-selected', tr.dataset.id === t.ticket_id ? 'true' : 'false');
-    });
-
-    // 详情在列表下方，点一行后如果它整个在视口外，用户会觉得"点了没反应"。
-    // block:'nearest' 在已经可见时不会滚动，所以不会每次点击都把页面跳一下。
-    const panel = $('detailPanel');
-    if (panel) panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-  } catch (e) {
-    $('detailId').textContent = '';
-    dbox.innerHTML = '<div class="err">读取工单详情失败：' + App.esc(e.message) + '</div>';
-  }
-}
-
-/* 两段式确认。
-   不用 window.confirm：它会阻塞页面，在自动化和答辩演示里都可能点不掉。
-   这里用 armed 变量记录"已武装的目标状态"，并在提示条里说清楚当前状态。 */
-function wireOps(t) {
-  const bar = $('armBar');
-  const cancel = $('cancelArm');
-  const btns = document.querySelectorAll('#ops button[data-to]');
-
-  function reset() {
-    armed = null;
-    if (bar) { bar.classList.remove('on'); bar.textContent = ''; }
-    if (cancel) cancel.style.display = 'none';
-    btns.forEach(b => {
-      b.classList.remove('primary');
-      b.textContent = b.dataset.to;
+  function renderChips() {
+    var options = ['全部', '已受理', '派单中', '已完工', '已取消'];
+    document.getElementById('statusChips').innerHTML = options.map(function (s) {
+      var value = s === '全部' ? '' : s;
+      return '<button class="chip sm' + (status === value ? ' on' : '') + '" type="button" data-status="' +
+        M.esc(value) + '">' + s + '</button>';
+    }).join('');
+    Array.prototype.forEach.call(document.querySelectorAll('[data-status]'), function (b) {
+      b.addEventListener('click', function () {
+        status = b.getAttribute('data-status');
+        renderChips();
+        load();
+      });
     });
   }
 
-  btns.forEach(btn => {
-    btn.onclick = () => {
-      const to = btn.dataset.to;
-      // 已经武装在别的目标上：先撤掉那个，再武装这个（不直接执行）
-      if (armed && armed !== to) reset();
-      if (armed !== to) {
-        armed = to;
-        btn.classList.add('primary');
-        btn.textContent = '确认推进到 ' + to;
-        if (cancel) cancel.style.display = '';
-        if (bar) {
-          bar.classList.add('on');
-          bar.textContent = '待确认：把工单 ' + t.ticket_id + ' 从「' + t.status +
-            '」推进到「' + to + '」。再点一次同一按钮才执行，或点「取消」。';
-        }
+  function rowHtml(t) {
+    return '<button class="row clickable" type="button" data-ticket="' + M.esc(t.ticket_id) + '">' +
+      '<span class="row-main"><span class="row-title">' + M.esc(t.location) + ' · ' + M.esc(t.category) + '</span>' +
+      '<span class="row-sub">' + M.esc(t.ticket_id) + ' · ' + M.fmtTime(t.created_at) +
+      (t.description ? ' · ' + M.esc(t.description) : '') + '</span></span>' +
+      '<span class="row-side">' + M.sourceBadge(t.source) + M.urgencyBadge(t.urgency) +
+      M.statusBadge(t.status) + '</span></button>';
+  }
+
+  async function load() {
+    listBox.innerHTML = '<div class="skel skel-line"></div><div class="skel skel-line"></div>';
+    var query = '/api/tickets?limit=100';
+    if (status) query += '&status=' + encodeURIComponent(status);
+    if (category) query += '&category=' + encodeURIComponent(category);
+    try {
+      var data = await M.api(query);
+      var list = (data && data.tickets) || [];
+      countBadge.textContent = '共 ' + list.length + ' 张';
+      if (!list.length) {
+        listBox.innerHTML = M.empty('没有符合条件的工单', '换个筛选条件，或去「设施报修」提交一条。');
         return;
       }
-      advance(t.ticket_id, to);
-    };
-  });
-
-  if (cancel) cancel.onclick = reset;
-}
-
-async function advance(id, to) {
-  const btn = document.querySelector('#ops button[data-to="' + to + '"]');
-  App.setBusy(btn, true, '提交中…');
-  try {
-    const r = await App.post('/api/tickets/' + encodeURIComponent(id) + '/status',
-      { status: to, note: '受理台手工流转' });
-    App.banner(banner, 'ok', '工单 ' + r.ticket_id + '：' + r.old_status + ' → ' + r.new_status);
-    App.toast('状态已更新：' + r.old_status + ' → ' + r.new_status, 'ok');
-    armed = null;
-    await load();
-    await showDetail(id);
-  } catch (e) {
-    App.banner(banner, 'bad', '流转失败：' + e.message);
-    App.toast('流转失败：' + e.message, 'bad');
-    App.setBusy(btn, false);
+      listBox.innerHTML = '<div class="rows">' + list.map(rowHtml).join('') + '</div>';
+      Array.prototype.forEach.call(listBox.querySelectorAll('[data-ticket]'), function (btn) {
+        btn.addEventListener('click', function () {
+          openTicket(btn.getAttribute('data-ticket'));
+        });
+      });
+    } catch (err) {
+      listBox.innerHTML = '<div class="banner bad">' + M.esc(M.errorText(err)) + '</div>';
+    }
   }
-}
 
-$('refresh').onclick = () => {
-  App.setBusy($('refresh'), true, '读取中…');
-  load().then(() => App.setBusy($('refresh'), false));
-};
-$('fStatus').onchange = load;
-$('fCategory').onchange = load;
-$('fLimit').onchange = load;
-// 登录身份不会在页面中途变化（换账号是重新登录 → 整页重载），所以不需要监听角色事件
+  function detailHtml(t) {
+    var html = '<div class="stack">';
+    html += '<div class="head-actions">' + M.statusBadge(t.status) + M.sourceBadge(t.source) +
+      M.urgencyBadge(t.urgency) + '</div>';
+    html += '<dl class="kv">' +
+      '<dt>工单号</dt><dd class="mono">' + M.esc(t.ticket_id) + '</dd>' +
+      '<dt>地点</dt><dd>' + M.esc(t.location) + '</dd>' +
+      '<dt>类型</dt><dd>' + M.esc(t.category) + '</dd>' +
+      '<dt>联系方式</dt><dd>' + M.esc(t.contact || '—') + '</dd>' +
+      '<dt>提交时间</dt><dd>' + M.esc(t.created_at) + '</dd>' +
+      '<dt>更新时间</dt><dd>' + M.esc(t.updated_at) + '</dd>' +
+      '</dl>';
+    html += '<div class="result-card"><div class="rt"><b>现象描述</b></div><div class="desc">' +
+      M.esc(t.description) + '</div></div>';
+    if (t.image_path) {
+      html += '<div class="preview"><img alt="故障照片" src="/uploads/' + encodeURIComponent(t.image_path) + '"></div>';
+    }
+    if (t.vision && t.vision.fault_type) {
+      html += '<div class="result-card ' + (t.vision.need_confirm ? 'warn' : 'ok') + '">' +
+        '<div class="rt"><b>图像理解</b><span class="small">' + M.pct((Number(t.vision.confidence) || 0) * 100) + '</span></div>' +
+        '<div class="desc">' + M.esc(t.vision.fault_type) + ' · ' + M.esc(t.vision.urgency || '一般') +
+        (t.vision.reason ? '<br>' + M.esc(t.vision.reason) : '') + '</div></div>';
+    }
+    html += '<div><h3 class="eyebrow" style="margin-bottom:8px">流转记录</h3>' +
+      '<div class="timeline">' + (t.events || []).map(function (e) {
+        return '<div class="tl-item"><span class="tl-dot"></span>' +
+          '<div class="tl-time">' + M.fmtTime(e.created_at) + '</div>' +
+          '<div class="tl-text">' + M.esc(e.old_status || '创建') + ' → <b>' + M.esc(e.new_status) + '</b>' +
+          (e.note ? ' · ' + M.esc(e.note) : '') + '</div></div>';
+      }).join('') + '</div></div>';
 
-/* ⚠️ 先等 renderShell：它是 async 的，内部 await /api/me 之后 App.me() 才有值。
-   不等就 load()，列表能出来，但紧接着点开详情时 showDetail() 里的 App.me()
-   还是 null —— 管理员会被当成"学生身份"看不到推进按钮（真发生过的 bug）。 */
-(async () => {
-  try { await App.renderShell('tickets.html'); } catch (e) { /* 身份读不到也要能看列表 */ }
-  load();
-  const id = new URLSearchParams(location.search).get('id');
-  if (id) showDetail(id);
+    if (user.role === '管理员' && t.next_statuses && t.next_statuses.length) {
+      html += '<div class="result-card"><div class="rt"><b>推进状态</b></div>' +
+        '<div class="chips">' + t.next_statuses.map(function (s) {
+          return '<button class="btn small" type="button" data-advance="' + M.esc(s) + '">' + M.esc(s) + '</button>';
+        }).join('') + '</div><div class="note">推进时会记一条流转记录，可填写处理备注。</div></div>';
+    } else if (user.role !== '管理员') {
+      html += '<div class="note">当前是学生账号，工单只读；如需改状态请联系后勤受理台。</div>';
+    }
+    html += '</div>';
+    return html;
+  }
+
+  async function openTicket(id) {
+    try {
+      var t = await M.api('/api/tickets/' + encodeURIComponent(id));
+      if (!t || t.error) { M.toast(t && t.error || '工单不存在', 'bad'); return; }
+      var drawer = M.openDrawer(t.ticket_id, detailHtml(t));
+      Array.prototype.forEach.call(drawer.node.querySelectorAll('[data-advance]'), function (btn) {
+        btn.addEventListener('click', async function () {
+          var next = btn.getAttribute('data-advance');
+          var note = await M.confirm({
+            title: '推进到「' + next + '」',
+            body: '给这张工单留一条处理备注（可留空）。',
+            okText: '确认推进',
+            input: { label: '处理备注', placeholder: '例如：已安排电工上门', max: 300 }
+          });
+          if (note === null) return;
+          btn.disabled = true;
+          try {
+            var res = await M.post('/api/tickets/' + encodeURIComponent(t.ticket_id) + '/status',
+              { status: next, note: note });
+            if (res && res.error) { M.toast(res.error, 'bad'); return; }
+            M.toast('已推进到「' + next + '」', 'ok');
+            drawer.close();
+            await load();
+            await openTicket(t.ticket_id);
+          } catch (err) {
+            M.toast(M.errorText(err), 'bad');
+          } finally {
+            btn.disabled = false;
+          }
+        });
+      });
+    } catch (err) {
+      M.toast(M.errorText(err), 'bad');
+    }
+  }
+
+  (async function () {
+    user = await M.boot('tickets');
+    if (!user) return;
+    renderChips();
+    document.getElementById('categorySel').addEventListener('change', function (e) {
+      category = e.target.value;
+      load();
+    });
+    document.getElementById('refreshBtn').addEventListener('click', load);
+    await load();
+    var wanted = new URLSearchParams(location.search).get('ticket');
+    if (wanted) openTicket(wanted);
+  })();
 })();
 </script>
 </body>
