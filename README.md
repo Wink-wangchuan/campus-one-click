@@ -194,6 +194,19 @@ OPENAI_BASE_URL=...  OPENAI_API_KEY=...  OPENAI_MODEL=...      # 文本模型
 VISION_BASE_URL=...  VISION_API_KEY=...  VISION_MODEL=...      # 视觉模型
 ```
 
+也可以不依赖外部 API，直接用本机 Ollama 跑视觉模型（离线、数据不出机器）：
+
+```bash
+ollama serve
+ollama pull qwen3-vl:8b        # 约 6.2GB，12G 显存可跑
+# 业务侧只需三个环境变量
+VISION_BASE_URL=http://127.0.0.1:11434/v1
+VISION_MODEL=qwen3-vl:8b
+VISION_API_KEY=ollama-local    # Ollama 不校验，占位即可
+```
+
+`analyze_fault_image` 走标准的 OpenAI 兼容 `chat/completions` + `image_url`，换模型只改环境变量，业务代码零改动。
+
 密钥也可以存进 `keybox.py` 的加密保险箱（Windows DPAPI / Linux systemd-creds / 口令三种后端），避免明文落盘：
 
 ```bash
