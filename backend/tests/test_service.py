@@ -177,11 +177,11 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual(self.get("/api/tickets?limit=-1")[0], 400)
 
     def test_static_assets_keep_compression_and_cache_validation(self):
-        status, headers, body = self.request("GET", "/assets/app.js", headers={"Accept-Encoding": "gzip"})
+        status, headers, body = self.request("GET", "/assets/ui.js", headers={"Accept-Encoding": "gzip"})
         self.assertEqual(status, 200)
         self.assertEqual(headers["Content-Encoding"], "gzip")
-        self.assertIn(b"renderShell", gzip.decompress(body))
-        status, _, body = self.request("GET", "/assets/app.js", headers={"If-None-Match": headers["ETag"]})
+        self.assertIn(b"window.Mist", gzip.decompress(body))
+        status, _, body = self.request("GET", "/assets/ui.js", headers={"If-None-Match": headers["ETag"]})
         self.assertEqual(status, 304)
         self.assertFalse(body)
 

@@ -247,7 +247,7 @@ python keybox.py ls
 │   ├── db.py / schema.sql    SQLite 连接与建表
 │   ├── seed.py               数据导入
 │   ├── tests/                9 项回归测试
-│   ├── tools/ui_selfcheck.mjs 界面交付前自检（83 项）
+│   ├── tools/ui_check.mjs     界面交付前自检（106 项）
 │   ├── ui/                   登录页 + 7 个功能页 + 共享样式/脚本
 │   └── README.md             接口清单、表结构、权限与部署细节
 └── data/
@@ -266,7 +266,7 @@ python keybox.py ls
 
 ```bash
 CAMPUS_STORAGE=sqlite python -m unittest discover -s backend/tests -v   # 9 项
-node backend/tools/ui_selfcheck.mjs backend/ui                            # 83 项
+node backend/tools/ui_check.mjs backend/ui                                # 106 项
 CAMPUS_STORAGE=sqlite python -m backend.cli check --http http://127.0.0.1:21035 \
   --user <管理员账号> --ask-password                                       # 端到端验收
 ```
