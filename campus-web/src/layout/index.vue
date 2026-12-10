@@ -14,7 +14,6 @@
         <div>
           <strong>{{ role }}</strong>
           <span>{{ user.dept || '校园用户' }}</span>
-          <em>{{ access?.modules.length || 0 }} 模块 · {{ access?.permissions.length || 0 }} 权限点</em>
         </div>
       </div>
 
@@ -373,14 +372,6 @@ onBeforeUnmount(() => {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.role-card em {
-  margin-top: 2px;
-  font-style: normal;
-  font-size: 10px;
-  color: var(--role-accent);
-  opacity: 0.9;
 }
 
 .collapsed .role-card {
