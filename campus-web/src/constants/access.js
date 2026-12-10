@@ -6,7 +6,7 @@
  */
 export const ROLE_ACCESS = {
   学生: {
-    accent: '#38bdf8',
+    accent: '#2563eb',
     scope: '仅本人事项',
     modules: ['工作台', '智能办事', '办事大厅', '我的事项', '校园问答', '办事指南'],
     permissions: [
@@ -15,7 +15,7 @@ export const ROLE_ACCESS = {
     actions: ['一句话匹配事项', '填写表单与上传材料', '查看办理进度', '待审批阶段撤销']
   },
   辅导员: {
-    accent: '#a78bfa',
+    accent: '#7c3aed',
     scope: '全校事项（审批）',
     modules: ['工作台', '审批中心', '办事大厅', '校园问答', '办事指南'],
     permissions: [
@@ -25,7 +25,7 @@ export const ROLE_ACCESS = {
     actions: ['查看待审批事项', '核对表单与材料', '通过后流转办事员', '驳回并填写原因']
   },
   办事员: {
-    accent: '#34d399',
+    accent: '#0f766e',
     scope: '全校事项（办理）',
     modules: ['工作台', '受理台', '办事大厅', '校园问答', '办事指南'],
     permissions: [
@@ -35,7 +35,7 @@ export const ROLE_ACCESS = {
     actions: ['接收办理中事项', '核对材料', '填写办理结果并办结', '退回并填写原因']
   },
   管理员: {
-    accent: '#fbbf24',
+    accent: '#b45309',
     scope: '全部事项与平台配置',
     modules: [
       '工作台',

@@ -79,9 +79,9 @@ defineProps({
   display: grid;
   grid-template-columns: minmax(360px, 46%) minmax(0, 1fr);
   background:
-    radial-gradient(900px 600px at 8% -10%, rgba(56, 189, 248, 0.14), transparent 60%),
-    radial-gradient(760px 520px at 95% 10%, rgba(139, 92, 246, 0.14), transparent 62%),
-    linear-gradient(180deg, #05080f, #070d18);
+    radial-gradient(900px 600px at 8% -10%, rgba(37, 99, 235, 0.08), transparent 62%),
+    radial-gradient(760px 520px at 95% 10%, rgba(15, 118, 110, 0.05), transparent 62%),
+    linear-gradient(180deg, #f5f7fa, #f7f9fc);
 }
 
 .auth-aside {
@@ -99,8 +99,8 @@ defineProps({
   position: absolute;
   inset: 0;
   background-image:
-    linear-gradient(rgba(122, 166, 232, 0.05) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(122, 166, 232, 0.05) 1px, transparent 1px);
+    linear-gradient(rgba(15, 23, 42, 0.035) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(15, 23, 42, 0.035) 1px, transparent 1px);
   background-size: 46px 46px;
   mask-image: radial-gradient(120% 90% at 20% 0%, #000 0%, transparent 74%);
   pointer-events: none;
@@ -114,7 +114,7 @@ defineProps({
   width: 540px;
   height: 540px;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(56, 189, 248, 0.16), transparent 64%);
+  background: radial-gradient(circle, rgba(37, 99, 235, 0.08), transparent 64%);
   pointer-events: none;
 }
 
@@ -137,9 +137,9 @@ defineProps({
   place-items: center;
   font-size: 17px;
   font-weight: 700;
-  color: #04121f;
-  background: linear-gradient(140deg, #38bdf8, #22d3ee 55%, #8b5cf6);
-  box-shadow: 0 8px 24px rgba(34, 211, 238, 0.32);
+  color: #ffffff;
+  background: #2563eb;
+  box-shadow: 0 8px 20px rgba(37, 99, 235, 0.18);
 }
 
 .brand-text {
@@ -149,7 +149,7 @@ defineProps({
 }
 
 .brand-text strong {
-  color: #fff;
+  color: var(--ink-1);
   font-size: 17px;
   font-weight: 700;
   letter-spacing: 0.02em;
@@ -180,7 +180,7 @@ defineProps({
   line-height: 1.22;
   letter-spacing: -0.03em;
   font-weight: 700;
-  color: #fff;
+  color: var(--ink-1);
 }
 
 .tagline {
@@ -211,9 +211,9 @@ defineProps({
   place-items: center;
   font-family: 'JetBrains Mono', Consolas, monospace;
   font-size: 12px;
-  color: var(--accent-2);
-  background: rgba(34, 211, 238, 0.09);
-  border: 1px solid rgba(34, 211, 238, 0.24);
+  color: var(--accent);
+  background: #eef4ff;
+  border: 1px solid #dbe7fc;
 }
 
 .flow-item strong {
@@ -232,7 +232,7 @@ defineProps({
   width: 1px;
   height: 18px;
   margin-left: 17px;
-  background: linear-gradient(180deg, rgba(56, 189, 248, 0.4), transparent);
+  background: linear-gradient(180deg, rgba(37, 99, 235, 0.35), transparent);
 }
 
 .auth-points {
@@ -257,7 +257,6 @@ defineProps({
   height: 5px;
   border-radius: 50%;
   background: var(--accent);
-  box-shadow: 0 0 8px rgba(56, 189, 248, 0.9);
 }
 
 .auth-main {
@@ -269,11 +268,11 @@ defineProps({
 .auth-card {
   width: min(100%, 408px);
   padding: 30px 32px;
-  border-radius: 20px;
+  border-radius: 18px;
   border: 1px solid var(--line);
-  background: rgba(15, 24, 41, 0.72);
+  background: rgba(255, 255, 255, 0.78);
   backdrop-filter: blur(22px);
-  box-shadow: var(--shadow-1);
+  box-shadow: var(--shadow-2);
 }
 
 .auth-heading {

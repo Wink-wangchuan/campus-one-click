@@ -174,7 +174,7 @@ onMounted(async () => {
   padding: 7px 15px;
   border-radius: 999px;
   border: 1px solid var(--line);
-  background: rgba(255, 255, 255, 0.03);
+  background: #ffffff;
   color: var(--ink-3);
   font-size: 12.5px;
   cursor: pointer;
@@ -187,10 +187,9 @@ onMounted(async () => {
 }
 
 .cat.active {
-  color: #04121f;
-  background: linear-gradient(135deg, #38bdf8, #22d3ee);
-  border-color: transparent;
-  box-shadow: 0 8px 20px rgba(34, 211, 238, 0.24);
+  color: #ffffff;
+  background: var(--accent);
+  border-color: var(--accent);
 }
 
 .service-grid {
@@ -204,18 +203,19 @@ onMounted(async () => {
   padding: 20px;
   border-radius: 16px;
   border: 1px solid var(--line);
-  background: linear-gradient(160deg, rgba(20, 32, 54, 0.86), rgba(12, 20, 35, 0.82));
+  background: rgba(255, 255, 255, 0.78);
   cursor: pointer;
   transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
   display: flex;
   flex-direction: column;
   gap: 10px;
+  box-shadow: var(--shadow-1);
 }
 
 .service-card:hover {
   transform: translateY(-3px);
-  border-color: rgba(56, 189, 248, 0.42);
-  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.32);
+  border-color: rgba(37, 99, 235, 0.28);
+  box-shadow: var(--shadow-2);
 }
 
 .card-top {

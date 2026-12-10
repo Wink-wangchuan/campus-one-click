@@ -125,7 +125,8 @@ function cellClass(value) {
   padding: 18px 20px;
   border-radius: 16px;
   border: 1px solid var(--line);
-  background: linear-gradient(160deg, rgba(22, 35, 58, 0.9), rgba(12, 20, 35, 0.84));
+  background: rgba(255, 255, 255, 0.78);
+  box-shadow: var(--shadow-1);
   overflow: hidden;
 }
 
@@ -134,7 +135,7 @@ function cellClass(value) {
   position: absolute;
   inset: 0 0 auto 0;
   height: 2px;
-  background: linear-gradient(90deg, var(--role-accent), transparent 70%);
+  background: var(--role-accent);
 }
 
 .tile-head {
@@ -191,7 +192,7 @@ function cellClass(value) {
   border-radius: 999px;
   font-size: 11.5px;
   color: var(--ink-2);
-  background: rgba(255, 255, 255, 0.04);
+  background: #f8fafc;
   border: 1px solid var(--line);
 }
 
@@ -216,11 +217,11 @@ function cellClass(value) {
 .matrix thead th {
   color: var(--ink-3);
   font-weight: 500;
-  background: rgba(255, 255, 255, 0.03);
+  background: #f8fafc;
 }
 
 .matrix tbody tr:hover {
-  background: rgba(56, 189, 248, 0.04);
+  background: #f7f9ff;
 }
 
 .matrix tbody tr:last-child td {
@@ -271,14 +272,14 @@ function cellClass(value) {
 }
 
 .mark.yes {
-  color: #04121f;
-  background: linear-gradient(135deg, #38bdf8, #22d3ee);
+  color: #ffffff;
+  background: var(--accent);
   font-weight: 700;
 }
 
 .mark.no {
   color: var(--ink-4);
-  background: rgba(255, 255, 255, 0.04);
+  background: #f8fafc;
 }
 
 .action-grid {
@@ -292,7 +293,7 @@ function cellClass(value) {
   padding: 18px 20px;
   border-radius: 15px;
   border: 1px solid var(--line);
-  background: rgba(17, 27, 45, 0.66);
+  background: rgba(255, 255, 255, 0.78);
 }
 
 .action-card h3 {

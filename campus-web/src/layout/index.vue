@@ -133,7 +133,7 @@ const userStore = useUserStore()
 const user = computed(() => userStore.user || {})
 const role = computed(() => userStore.role)
 const access = computed(() => ROLE_ACCESS[role.value])
-const accent = computed(() => access.value?.accent || '#38bdf8')
+const accent = computed(() => access.value?.accent || '#2563eb')
 
 const collapsed = ref(false)
 const aiUp = ref(false)
@@ -278,7 +278,7 @@ onBeforeUnmount(() => {
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
-  background: linear-gradient(180deg, rgba(9, 16, 29, 0.97), rgba(6, 11, 21, 0.97));
+  background: rgba(255, 255, 255, 0.76);
   border-right: 1px solid var(--line);
   backdrop-filter: blur(22px);
   transition: width 0.2s ease;
@@ -305,9 +305,9 @@ onBeforeUnmount(() => {
   place-items: center;
   font-size: 17px;
   font-weight: 700;
-  color: #04121f;
-  background: linear-gradient(140deg, #38bdf8, #22d3ee 55%, var(--role-accent));
-  box-shadow: 0 8px 22px rgba(34, 211, 238, 0.3);
+  color: #ffffff;
+  background: var(--role-accent);
+  box-shadow: 0 6px 16px rgba(37, 99, 235, 0.16);
 }
 
 .brand-text {
@@ -341,7 +341,7 @@ onBeforeUnmount(() => {
   gap: 10px;
   border-radius: 12px;
   border: 1px solid var(--line);
-  background: color-mix(in srgb, var(--role-accent) 8%, transparent);
+  background: #f8fafc;
 }
 
 .role-card .role-dot {
@@ -417,13 +417,13 @@ onBeforeUnmount(() => {
 }
 
 .menu :deep(.el-menu-item:hover) {
-  background: rgba(255, 255, 255, 0.05);
+  background: rgba(15, 23, 42, 0.04);
 }
 
 .menu :deep(.el-menu-item.is-active) {
-  background: color-mix(in srgb, var(--role-accent) 16%, transparent);
+  background: var(--accent-soft);
   box-shadow: inset 2px 0 0 var(--role-accent);
-  color: var(--ink-1);
+  color: var(--accent);
 }
 
 .collapsed .menu :deep(.el-menu-item span) {
@@ -446,7 +446,7 @@ onBeforeUnmount(() => {
   display: block;
   margin-top: 7px;
   font-size: 10px;
-  color: #4c5f7c;
+  color: var(--ink-4);
 }
 
 .collapsed .sidebar-foot {
@@ -467,7 +467,7 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
   padding: 0 24px;
-  background: rgba(8, 14, 25, 0.68);
+  background: rgba(255, 255, 255, 0.76);
   border-bottom: 1px solid var(--line);
   backdrop-filter: blur(18px);
 }
@@ -486,7 +486,7 @@ onBeforeUnmount(() => {
   place-items: center;
   border-radius: 9px;
   border: 1px solid var(--line);
-  background: rgba(255, 255, 255, 0.03);
+  background: #ffffff;
   color: var(--ink-3);
   cursor: pointer;
   transition: color 0.15s ease, border-color 0.15s ease;
@@ -515,8 +515,8 @@ onBeforeUnmount(() => {
   border-radius: 999px;
   font-size: 10.5px;
   color: var(--role-accent);
-  border: 1px solid color-mix(in srgb, var(--role-accent) 40%, transparent);
-  background: color-mix(in srgb, var(--role-accent) 10%, transparent);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  background: #f8fafc;
 }
 
 .title-block p {
@@ -549,7 +549,7 @@ onBeforeUnmount(() => {
 }
 
 .user-chip:hover {
-  background: rgba(255, 255, 255, 0.05);
+  background: rgba(15, 23, 42, 0.04);
 }
 
 .avatar {
@@ -560,8 +560,8 @@ onBeforeUnmount(() => {
   place-items: center;
   font-weight: 600;
   font-size: 14px;
-  color: #04121f;
-  background: linear-gradient(140deg, var(--role-accent), #22d3ee);
+  color: #ffffff;
+  background: var(--role-accent);
 }
 
 .user-meta {
@@ -600,7 +600,7 @@ onBeforeUnmount(() => {
     width: 250px;
     transform: translateX(-100%);
     transition: transform 0.24s ease;
-    box-shadow: 0 0 60px rgba(0, 0, 0, 0.6);
+    box-shadow: 0 0 60px rgba(15, 23, 42, 0.2);
   }
 
   .sidebar.mobile-open {
@@ -631,7 +631,7 @@ onBeforeUnmount(() => {
     position: fixed;
     inset: 0;
     z-index: 50;
-    background: rgba(2, 5, 10, 0.6);
+    background: rgba(15, 23, 42, 0.32);
     backdrop-filter: blur(2px);
   }
 

@@ -136,7 +136,7 @@ onMounted(async () => {
   min-height: 460px;
   border-radius: 18px;
   border: 1px solid var(--line);
-  background: rgba(13, 22, 38, 0.78);
+  background: rgba(255, 255, 255, 0.78);
   box-shadow: var(--shadow-1);
   overflow: hidden;
 }
@@ -165,8 +165,8 @@ onMounted(async () => {
   place-items: center;
   font-size: 26px;
   color: var(--accent);
-  background: linear-gradient(145deg, rgba(56, 189, 248, 0.16), rgba(139, 92, 246, 0.14));
-  border: 1px solid rgba(56, 189, 248, 0.24);
+  background: #eef4ff;
+  border: 1px solid #dbe7fc;
 }
 
 .chat-welcome h2 {
@@ -192,7 +192,7 @@ onMounted(async () => {
   padding: 7px 13px;
   border-radius: 999px;
   border: 1px solid var(--line);
-  background: rgba(255, 255, 255, 0.03);
+  background: #ffffff;
   color: var(--ink-2);
   font-size: 12px;
   cursor: pointer;
@@ -200,7 +200,7 @@ onMounted(async () => {
 }
 
 .suggestion:hover {
-  border-color: rgba(56, 189, 248, 0.45);
+  border-color: rgba(37, 99, 235, 0.3);
   color: var(--ink-1);
 }
 
@@ -228,8 +228,8 @@ onMounted(async () => {
   place-items: center;
   font-size: 10.5px;
   font-weight: 700;
-  color: #04121f;
-  background: linear-gradient(140deg, #38bdf8, #22d3ee);
+  color: #ffffff;
+  background: var(--accent);
 }
 
 .msg-body {
@@ -246,14 +246,14 @@ onMounted(async () => {
 }
 
 .msg.user .bubble {
-  color: #eaf8ff;
-  background: linear-gradient(135deg, rgba(14, 165, 233, 0.3), rgba(34, 211, 238, 0.18));
-  border: 1px solid rgba(56, 189, 248, 0.3);
+  color: #ffffff;
+  background: var(--accent);
+  border: 1px solid var(--accent);
 }
 
 .msg.bot .bubble {
   color: var(--ink-2);
-  background: rgba(255, 255, 255, 0.04);
+  background: #f8fafc;
   border: 1px solid var(--line);
 }
 
@@ -299,7 +299,7 @@ onMounted(async () => {
   gap: 10px;
   padding: 14px 18px;
   border-top: 1px solid var(--line);
-  background: rgba(8, 14, 25, 0.72);
+  background: rgba(255, 255, 255, 0.72);
 }
 
 .chat-input .el-textarea {

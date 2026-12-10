@@ -45,7 +45,7 @@
 
 | 工程 | 目录 | 技术栈 | 端口 |
 | --- | --- | --- | --- |
-| 前端 | `campus-web/` | Vue 3 + Vite + Element Plus + Pinia（深色科技风） | 开发 5173 |
+| 前端 | `campus-web/` | Vue 3 + Vite + Element Plus + Pinia（浅色雾透玻璃） | 开发 5173 |
 | 业务后端 | `campus-java/` | Spring Boot 3.4 + Spring Security(JWT) + MyBatis-Plus + SQLite | 8094 |
 | AI 引擎 | 项目根目录（Python） | 标准库 HTTP + 多智能体 + BM25 + 评估/观测 | 8098（127.0.0.1） |
 
@@ -119,7 +119,7 @@ npm run dev
 
 ```
 02_参赛项目_校园办事通/
-├── campus-web/               Vue3 前端（深色科技风）
+├── campus-web/               Vue3 前端（浅色雾透玻璃）
 ├── campus-java/              Spring Boot 业务后端（事项 / 审批 / 账号 / 统计）
 ├── data/kb/                  5 篇办事指南
 ├── data/eval_cases.json      20 条评测集

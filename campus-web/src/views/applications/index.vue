@@ -418,7 +418,7 @@ onMounted(async () => {
   padding: 7px 15px;
   border-radius: 999px;
   border: 1px solid var(--line);
-  background: rgba(255, 255, 255, 0.03);
+  background: #f8fafc;
   color: var(--ink-3);
   font-size: 12.5px;
   cursor: pointer;
@@ -437,14 +437,13 @@ onMounted(async () => {
 }
 
 .filter-tab.active {
-  color: #04121f;
-  background: linear-gradient(135deg, #38bdf8, #22d3ee);
-  border-color: transparent;
-  box-shadow: 0 8px 20px rgba(34, 211, 238, 0.22);
+  color: #ffffff;
+  background: var(--accent);
+  border-color: var(--accent);
 }
 
 .filter-tab.active em {
-  color: rgba(4, 18, 31, 0.7);
+  color: rgba(255, 255, 255, 0.78);
 }
 
 .app-list {
@@ -461,15 +460,15 @@ onMounted(async () => {
   padding: 16px 20px;
   border-radius: 14px;
   border: 1px solid var(--line);
-  background: rgba(17, 27, 45, 0.66);
+  background: rgba(255, 255, 255, 0.78);
   cursor: pointer;
-  transition: border-color 0.16s ease, background 0.16s ease, transform 0.16s ease;
+  transition: border-color 0.16s ease, background 0.16s ease, box-shadow 0.16s ease;
 }
 
 .app-row:hover {
-  border-color: rgba(56, 189, 248, 0.4);
-  background: rgba(23, 36, 58, 0.86);
-  transform: translateY(-1px);
+  border-color: rgba(37, 99, 235, 0.28);
+  background: #f7f9ff;
+  box-shadow: var(--shadow-1);
 }
 
 .app-main {
@@ -528,7 +527,7 @@ onMounted(async () => {
   margin-top: 22px;
   padding: 16px 14px;
   border-radius: 12px;
-  background: rgba(255, 255, 255, 0.03);
+  background: #f8fafc;
   border: 1px solid var(--line);
 }
 
@@ -551,7 +550,7 @@ onMounted(async () => {
   font-size: 11.5px;
   font-family: 'JetBrains Mono', Consolas, monospace;
   color: var(--ink-4);
-  background: rgba(255, 255, 255, 0.05);
+  background: #ffffff;
   border: 1px solid var(--line);
   z-index: 1;
 }
@@ -572,9 +571,9 @@ onMounted(async () => {
 }
 
 .progress-step.done .progress-node {
-  color: #04121f;
-  background: linear-gradient(135deg, #38bdf8, #22d3ee);
-  border-color: transparent;
+  color: #ffffff;
+  background: var(--accent);
+  border-color: var(--accent);
 }
 
 .progress-step.done .progress-label {
@@ -582,13 +581,13 @@ onMounted(async () => {
 }
 
 .progress-step.done .progress-line {
-  background: linear-gradient(90deg, #38bdf8, rgba(56, 189, 248, 0.2));
+  background: var(--accent);
 }
 
 .progress-step.active .progress-node {
   color: var(--accent);
   border-color: var(--accent);
-  box-shadow: 0 0 0 4px rgba(56, 189, 248, 0.12);
+  box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.1);
 }
 
 .progress-step.active .progress-label {
@@ -597,12 +596,12 @@ onMounted(async () => {
 
 .progress-step.error .progress-node {
   color: #fff;
-  background: rgba(251, 113, 133, 0.8);
-  border-color: transparent;
+  background: var(--danger);
+  border-color: var(--danger);
 }
 
 .progress-step.error .progress-label {
-  color: #fda4af;
+  color: var(--danger);
 }
 
 .info-grid {
@@ -612,7 +611,7 @@ onMounted(async () => {
   margin-top: 18px;
   padding: 14px 16px;
   border-radius: 12px;
-  background: rgba(255, 255, 255, 0.03);
+  background: #f8fafc;
   border: 1px solid var(--line);
 }
 
@@ -657,7 +656,7 @@ onMounted(async () => {
   gap: 4px;
   padding: 10px 12px;
   border-radius: 10px;
-  background: rgba(255, 255, 255, 0.03);
+  background: #f8fafc;
   border: 1px solid var(--line);
 }
 
@@ -686,7 +685,7 @@ onMounted(async () => {
   gap: 12px;
   padding: 10px 12px;
   border-radius: 10px;
-  background: rgba(255, 255, 255, 0.03);
+  background: #f8fafc;
   border: 1px solid var(--line);
 }
 
@@ -710,15 +709,15 @@ onMounted(async () => {
   border-radius: 10px;
   font-size: 12.5px;
   line-height: 1.7;
-  color: var(--ink-2);
-  background: rgba(52, 211, 153, 0.08);
-  border: 1px solid rgba(52, 211, 153, 0.24);
+  color: #047857;
+  background: #ecfdf5;
+  border: 1px solid #d1fae5;
 }
 
 .result-box.danger {
-  color: #fecdd3;
-  background: rgba(251, 113, 133, 0.08);
-  border-color: rgba(251, 113, 133, 0.26);
+  color: #b91c1c;
+  background: #fef2f2;
+  border-color: #fecaca;
 }
 
 .timeline {
@@ -750,11 +749,11 @@ onMounted(async () => {
   margin-top: 3px;
   border-radius: 50%;
   border: 2px solid var(--accent);
-  background: var(--bg-1);
+  background: #ffffff;
 }
 
 .tl-dot.first {
-  box-shadow: 0 0 10px rgba(56, 189, 248, 0.8);
+  background: var(--accent);
 }
 
 .tl-body {
