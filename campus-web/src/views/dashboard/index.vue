@@ -432,14 +432,6 @@ onMounted(async () => {
   overflow: hidden;
 }
 
-.access-card::before {
-  content: '';
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: 3px;
-  background: var(--role-accent);
-}
-
 .access-head {
   display: flex;
   align-items: flex-end;
