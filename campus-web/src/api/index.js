@@ -8,6 +8,10 @@ export const me = () => request.get('/auth/me')
 export const changePassword = (data) => request.post('/auth/password', data)
 export const logout = () => request.post('/auth/logout')
 
+// ---------- 个人中心 ----------
+export const uploadAvatar = (data) => request.post('/profile/avatar', data)
+export const removeAvatar = () => request.delete('/profile/avatar')
+
 // ---------- 总览 ----------
 export const getStats = () => request.get('/stats')
 export const health = () => request.get('/health')

@@ -43,6 +43,7 @@ public class DataSeeder implements CommandLineRunner {
 
     @Override
     public void run(String... args) {
+        ensureAvatarColumn();
         migrateRoles();
         seedUser("student", "张同学", "信息工程学院", Roles.STUDENT);
         seedUser("counselor01", "李辅导员", "信息工程学院", Roles.COUNSELOR);
@@ -54,6 +55,15 @@ public class DataSeeder implements CommandLineRunner {
         }
         if (applicationMapper.selectCount(new LambdaQueryWrapper<>()) == 0) {
             seedApplications();
+        }
+    }
+
+    private void ensureAvatarColumn() {
+        boolean hasAvatar = userMapper.tableInfo().stream()
+                .anyMatch(col -> "avatar".equals(String.valueOf(col.get("name"))));
+        if (!hasAvatar) {
+            userMapper.addAvatarColumn();
+            log.info("已为 sys_user 补充 avatar 列");
         }
     }
 

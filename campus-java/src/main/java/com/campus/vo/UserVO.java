@@ -11,10 +11,12 @@ public record UserVO(
         String status,
         String rejectReason,
         String createdAt,
-        String lastLoginAt
+        String lastLoginAt,
+        String avatar
 ) {
     public static UserVO from(SysUser u) {
         return new UserVO(u.getUsername(), u.getName(), u.getDept(), u.getRole(),
-                u.getStatus(), u.getRejectReason(), u.getCreatedAt(), u.getLastLoginAt());
+                u.getStatus(), u.getRejectReason(), u.getCreatedAt(), u.getLastLoginAt(),
+                u.getAvatar() == null ? "" : u.getAvatar());
     }
 }
