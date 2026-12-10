@@ -18,7 +18,7 @@
           <input
             ref="avatarInput"
             type="file"
-            accept="image/png,image/jpeg"
+            accept="image/*"
             class="avatar-input"
             @change="onAvatar"
           />
@@ -196,28 +196,67 @@ function pickAvatar() {
 async function onAvatar(event) {
   const file = event.target.files?.[0]
   if (!file) return
-  if (!['image/png', 'image/jpeg'].includes(file.type)) {
-    ElMessage.warning('请选择 JPG 或 PNG 图片')
-    event.target.value = ''
-    return
-  }
-  if (file.size > 5 * 1024 * 1024) {
-    ElMessage.warning('头像图片请小于 5 MB')
+  if (file.size > 8 * 1024 * 1024) {
+    ElMessage.warning('头像图片请小于 8 MB')
     event.target.value = ''
     return
   }
   uploading.value = true
   try {
-    const dataUrl = await readAsDataUrl(file)
+    const dataUrl = await fileToAvatarJpeg(file)
     const updated = await uploadAvatar({ dataB64: dataUrl })
     applyUser(updated)
     ElMessage.success('头像已更新')
-  } catch {
-    // 拦截器已提示
+  } catch (err) {
+    if (err?.message === 'decode') {
+      ElMessage.warning('无法识别这张图片，请换一张 JPG、PNG 或 WebP')
+    }
+    // 接口错误已由拦截器提示
   } finally {
     uploading.value = false
     event.target.value = ''
   }
+}
+
+/** 浏览器端统一转成 256×256 JPEG，兼容 WebP / GIF / 扩展名与实际格式不一致的图片 */
+async function fileToAvatarJpeg(file) {
+  const url = URL.createObjectURL(file)
+  try {
+    const img = await loadImage(url)
+    const side = Math.min(img.naturalWidth, img.naturalHeight)
+    if (!side) throw new Error('decode')
+    const canvas = document.createElement('canvas')
+    canvas.width = 256
+    canvas.height = 256
+    const ctx = canvas.getContext('2d')
+    ctx.fillStyle = '#ffffff'
+    ctx.fillRect(0, 0, 256, 256)
+    ctx.drawImage(
+      img,
+      (img.naturalWidth - side) / 2,
+      (img.naturalHeight - side) / 2,
+      side,
+      side,
+      0,
+      0,
+      256,
+      256
+    )
+    return canvas.toDataURL('image/jpeg', 0.9)
+  } catch {
+    throw new Error('decode')
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+}
+
+function loadImage(src) {
+  return new Promise((resolve, reject) => {
+    const img = new Image()
+    img.onload = () => resolve(img)
+    img.onerror = reject
+    img.src = src
+  })
 }
 
 async function removeAvatarImage() {
@@ -228,15 +267,6 @@ async function removeAvatarImage() {
   } catch {
     // 拦截器已提示
   }
-}
-
-function readAsDataUrl(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => resolve(String(reader.result || ''))
-    reader.onerror = reject
-    reader.readAsDataURL(file)
-  })
 }
 
 function submitPassword() {
