@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>问一问 · 校园办事通</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='11' fill='%231f7a63'/%3E%3Cpath d='M10 21h6.2l2.6-7 4.2 13 2.4-6H30' stroke='white' stroke-width='2.4' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="icon" type="image/svg+xml" href="/assets/campus-mark.svg">
 <link rel="stylesheet" href="assets/ui.css">
 <script>(function(){try{var m=localStorage.getItem('mist-theme')||'auto';var d=window.matchMedia('(prefers-color-scheme: dark)').matches;document.documentElement.setAttribute('data-theme',m==='auto'?(d?'dark':'light'):m);}catch(e){}})();</script>
 </head>
@@ -16,52 +16,55 @@
   <div class="wrap">
     <section class="pagehead">
       <div>
-        <p class="eyebrow">Ask</p>
         <h1>问一问</h1>
-        <p class="lede">问政策、问流程、问报修；也可以直接说“3号宿舍楼502漏水了”，我会按办事请求处理。</p>
-      </div>
-      <div class="head-actions">
-        <button class="btn small" id="clearBtn" type="button">清空对话</button>
+        <p class="lede">询问校园政策、办事流程和报修进度。</p>
       </div>
     </section>
 
-    <div class="grid-side">
+    <div class="grid-side chat-layout">
       <section class="glass panel chat-shell">
         <header class="panel-head">
           <h2>对话</h2>
-          <span class="hint" id="chatState">主控 · 5 个子智能体</span>
+          <div class="head-actions">
+            <span class="hint" id="chatState" role="status"></span>
+            <button class="btn small" id="clearBtn" type="button">清空对话</button>
+          </div>
         </header>
-        <div class="messages" id="messages" aria-live="polite"></div>
+        <div class="messages" id="messages" role="log" aria-label="对话记录" aria-relevant="additions"></div>
         <div class="composer">
           <div class="attachbar" id="attachBar"></div>
           <div class="composer-row">
             <button class="iconbtn" id="attachBtn" type="button" title="附一张故障照片" aria-label="附照片"></button>
-            <textarea id="input" rows="1" placeholder="输入问题，例如：助学贷款怎么申请？"></textarea>
+            <textarea id="input" rows="1" aria-label="输入问题" placeholder="例如：助学贷款怎么申请？"></textarea>
             <button class="btn primary send" id="sendBtn" type="button">发送</button>
           </div>
           <div class="chips" id="quickChips"></div>
         </div>
       </section>
 
-      <aside class="stack">
+      <aside class="stack workspace-secondary" aria-label="会话信息">
         <section class="glass panel">
-          <header class="panel-head"><h2>本次会话</h2><span class="hint">只统计当前页面</span></header>
+          <header class="panel-head"><h2>本次会话</h2></header>
           <div class="panel-body" id="sessionBox"></div>
         </section>
-        <section class="glass panel">
-          <header class="panel-head"><h2>处理分布</h2><span class="hint">服务端累计</span></header>
-          <div class="panel-body" id="distBox"><div class="skel skel-line"></div></div>
-        </section>
-        <section class="glass panel">
-          <header class="panel-head"><h2>可用工具</h2><span class="hint">插件</span></header>
-          <div class="panel-body tight" id="toolBox"><div class="skel skel-line"></div></div>
-        </section>
+        <details class="glass panel disclosure" id="chatDetails">
+          <summary class="panel-head">智能体与工具<span class="disclosure-icon" aria-hidden="true"></span></summary>
+          <div class="panel-body stack">
+            <section class="stack-sm">
+              <h3>累计处理量</h3>
+              <div id="distBox"><div class="skel skel-line"></div></div>
+            </section>
+            <section class="stack-sm">
+              <h3>可用工具</h3>
+              <div id="toolBox"><div class="skel skel-line"></div></div>
+            </section>
+          </div>
+        </details>
       </aside>
     </div>
   </div>
 </main>
 
-<nav id="dock"></nav>
 <div id="toastHost" class="toast-host"></div>
 <input type="file" id="fileInput" accept="image/png,image/jpeg,image/webp" hidden>
 
@@ -195,7 +198,7 @@
 
   function renderAttach() {
     if (!file) {
-      attachBar.innerHTML = '<span>可以附一张故障照片（PNG / JPG / WebP，≤ 8MB）</span>';
+      attachBar.innerHTML = '';
       return;
     }
     attachBar.innerHTML = '<span class="attach-pill">' + M.icon('image') + M.esc(file.name) +
@@ -210,7 +213,8 @@
     busy = value;
     sendBtn.disabled = value;
     attachBtn.disabled = value;
-    chatState.textContent = label || '主控 · 5 个子智能体';
+    document.getElementById('clearBtn').disabled = value;
+    chatState.textContent = label || '';
   }
 
   function fileToBase64(f) {
@@ -360,7 +364,12 @@
     renderAttach();
     renderSession();
     greet();
-    await loadSide();
+    var details = document.getElementById('chatDetails');
+    details.addEventListener('toggle', function loadDetails() {
+      if (!details.open) return;
+      details.removeEventListener('toggle', loadDetails);
+      loadSide();
+    });
   })();
 })();
 </script>

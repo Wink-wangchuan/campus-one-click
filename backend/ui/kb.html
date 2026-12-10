@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>知识库 · 校园办事通</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='11' fill='%231f7a63'/%3E%3Cpath d='M10 21h6.2l2.6-7 4.2 13 2.4-6H30' stroke='white' stroke-width='2.4' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="icon" type="image/svg+xml" href="/assets/campus-mark.svg">
 <link rel="stylesheet" href="assets/ui.css">
 <script>(function(){try{var m=localStorage.getItem('mist-theme')||'auto';var d=window.matchMedia('(prefers-color-scheme: dark)').matches;document.documentElement.setAttribute('data-theme',m==='auto'?(d?'dark':'light'):m);}catch(e){}})();</script>
 </head>
@@ -16,48 +16,52 @@
   <div class="wrap">
     <section class="pagehead">
       <div>
-        <p class="eyebrow">Knowledge</p>
         <h1>知识库与政策</h1>
-        <p class="lede">5 篇办事指南、22 个检索片段、6 项结构化政策。检索结果带章节与匹配度，政策结论带官方出处。</p>
-      </div>
-      <div class="head-actions">
-        <span class="badge plain" id="kbBadge">—</span>
+        <p class="lede">查找办事流程、申请条件、所需材料和政策出处。</p>
       </div>
     </section>
 
-    <section class="glass panel">
-      <div class="panel-body">
-        <form id="searchForm" class="stack-sm">
-          <div class="composer-row">
-            <input id="q" type="text" placeholder="搜一搜：助学贷款、空调报修、校园卡挂失…" autocomplete="off">
-            <button class="btn primary" type="submit" id="searchBtn">检索</button>
+    <div class="workspace-grid reference-layout">
+      <div class="stack workspace-primary">
+        <section class="glass panel" aria-labelledby="searchTitle">
+          <header class="panel-head">
+            <h2 id="searchTitle">搜索办事指南</h2>
+            <a class="chip sm compact-only" href="#policyDirectory">浏览政策</a>
+          </header>
+          <div class="panel-body">
+            <form id="searchForm" class="stack-sm" role="search">
+              <div class="search-field">
+                <label class="sr-only" for="q">搜索关键词</label>
+                <span id="searchIcon" class="search-icon" aria-hidden="true"></span>
+                <input id="q" type="search" placeholder="例如：助学贷款、空调报修" maxlength="200" autocomplete="off" required>
+                <button class="btn primary" type="submit" id="searchBtn">搜索</button>
+              </div>
+              <div class="chips filter-chips" id="catChips" role="group" aria-label="按分类筛选"></div>
+            </form>
           </div>
-          <div class="chips" id="catChips"></div>
-        </form>
+        </section>
+        <section class="glass panel" id="searchResults" aria-labelledby="resultTitle" hidden>
+          <header class="panel-head">
+            <h2 id="resultTitle">搜索结果</h2>
+            <span class="hint" id="searchHint" role="status"></span>
+          </header>
+          <div class="panel-body" id="resultBox"></div>
+        </section>
+        <section class="glass panel">
+          <header class="panel-head"><h2>办事指南</h2><span class="hint" id="kbBadge"></span></header>
+          <div class="panel-body tight" id="docsBox"><div class="skel skel-line"></div></div>
+        </section>
       </div>
-    </section>
-
-    <section class="glass panel" style="margin-top:18px">
-      <header class="panel-head"><h2>检索结果</h2><span class="hint" id="searchHint">输入关键词开始</span></header>
-      <div class="panel-body" id="resultBox">
-        <div class="empty"><strong>输入关键词开始检索</strong>匹配到的片段会显示章节、分类与匹配度。</div>
-      </div>
-    </section>
-
-    <div class="grid-2" style="margin-top:18px">
-      <section class="glass panel">
-        <header class="panel-head"><h2>办事指南</h2><span class="hint">按文档</span></header>
-        <div class="panel-body tight" id="docsBox"><div class="skel skel-line"></div></div>
-      </section>
-      <section class="glass panel">
-        <header class="panel-head"><h2>政策库</h2><span class="hint">条件 / 材料 / 截止 / 出处</span></header>
-        <div class="panel-body tight" id="policyBox"><div class="skel skel-line"></div></div>
-      </section>
+      <aside class="workspace-secondary" aria-label="政策目录">
+        <section class="glass panel linked-panel" id="policyDirectory" tabindex="-1">
+          <header class="panel-head"><h2>政策库</h2><span class="hint" id="policyCount"></span></header>
+          <div class="panel-body tight" id="policyBox"><div class="skel skel-line"></div></div>
+        </section>
+      </aside>
     </div>
   </div>
 </main>
 
-<nav id="dock"></nav>
 <div id="toastHost" class="toast-host"></div>
 
 <script src="assets/ui.js"></script>
@@ -68,81 +72,85 @@
   var category = '';
   var categories = [];
   var query = '';
+  var pendingSearch = null;
+  var searchInput = document.getElementById('q');
+  var resultsPanel = document.getElementById('searchResults');
+  var resultBox = document.getElementById('resultBox');
+  var searchHint = document.getElementById('searchHint');
 
   function renderCats() {
     var all = ['全部'].concat(categories);
     document.getElementById('catChips').innerHTML = all.map(function (c) {
       var value = c === '全部' ? '' : c;
       return '<button class="chip sm' + (category === value ? ' on' : '') + '" type="button" data-cat="' +
-        M.esc(value) + '">' + M.esc(c) + '</button>';
+        M.esc(value) + '" aria-pressed="' + (category === value) + '">' + M.esc(c) + '</button>';
     }).join('');
-    Array.prototype.forEach.call(document.querySelectorAll('[data-cat]'), function (b) {
-      b.addEventListener('click', function () {
-        category = b.getAttribute('data-cat');
-        renderCats();
-        if (query) search();
-      });
+  }
+
+  function selectCategory(value) {
+    category = value;
+    document.querySelectorAll('[data-cat]').forEach(function (button) {
+      var selected = button.dataset.cat === value;
+      button.classList.toggle('on', selected);
+      button.setAttribute('aria-pressed', selected);
     });
   }
 
   function highlight(text, q) {
-    var safe = M.esc(text);
-    if (!q) return safe;
-    q.split(/\s+/).filter(Boolean).slice(0, 4).forEach(function (term) {
-      var t = M.esc(term).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      safe = safe.replace(new RegExp(t, 'gi'), function (m) { return '<mark>' + m + '</mark>'; });
-    });
-    return safe;
+    var terms = q.split(/\s+/).filter(Boolean).slice(0, 4).sort(function (a, b) { return b.length - a.length; });
+    if (!terms.length) return M.esc(text);
+    var pattern = terms.map(function (term) {
+      return term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    }).join('|');
+    return text.split(new RegExp('(' + pattern + ')', 'gi')).map(function (part, index) {
+      return index % 2 ? '<mark>' + M.esc(part) + '</mark>' : M.esc(part);
+    }).join('');
   }
 
-  function renderResults(data) {
+  function renderResults(data, q) {
     var list = (data && data.chunks) || [];
-    var hint = document.getElementById('searchHint');
-    var box = document.getElementById('resultBox');
-    hint.textContent = list.length
-      ? '命中 ' + list.length + ' 个片段 · 阈值 ' + M.num(data.threshold, 2)
-      : '没有命中 · 换个关键词试试';
+    searchHint.textContent = list.length ? list.length + ' 个匹配片段' : '无匹配结果';
     if (!list.length) {
-      box.innerHTML = M.empty('没有命中任何片段', '知识库没有相关内容时，建议转人工咨询，不硬编答案。');
+      resultBox.innerHTML = M.empty('未找到「' + q + '」', '试试更短的关键词，或切换到全部分类。');
       return;
     }
-    var max = list.reduce(function (m, c) { return Math.max(m, Number(c.score) || 0); }, 0) || 1;
-    box.innerHTML = '<div class="stack-sm">' + list.map(function (c, i) {
-      return '<article class="result-card">' +
-        '<div class="rt"><b>' + M.esc(c.title || '—') + '</b>' +
-        '<span class="small">' + M.num(c.score, 2) + '</span></div>' +
-        '<div class="small">' + M.esc(c.section || '—') + ' · ' + M.esc(c.category || '—') + '</div>' +
-        '<div class="meter"><span style="width:' + Math.round((Number(c.score) || 0) / max * 100) + '%"></span></div>' +
-        '<div class="desc clamp" data-clamp="' + i + '">' + highlight(c.text || '', query) + '</div>' +
-        '<div><button class="chip sm" type="button" data-expand="' + i + '">展开全文</button></div>' +
+    resultBox.innerHTML = '<div class="stack-sm">' + list.map(function (c, i) {
+      var section = [c.category, c.section].filter(Boolean).join(' · ');
+      var id = 'excerpt-' + i;
+      return '<article class="result-card excerpt">' +
+        '<h3>' + M.esc(c.title || '办事指南') + '</h3>' +
+        '<p class="row-sub">' + M.esc(section) + '</p>' +
+        '<div id="' + id + '" class="desc clamp">' + highlight(c.text || '', q) + '</div>' +
+        '<div><button class="chip sm" type="button" data-expand aria-controls="' + id +
+        '" aria-expanded="false">展开片段</button></div>' +
         '</article>';
     }).join('') + '</div>';
-    Array.prototype.forEach.call(box.querySelectorAll('[data-expand]'), function (btn) {
-      btn.addEventListener('click', function () {
-        var d = box.querySelector('[data-clamp="' + btn.getAttribute('data-expand') + '"]');
-        d.classList.toggle('open');
-        btn.textContent = d.classList.contains('open') ? '收起' : '展开全文';
-      });
-    });
   }
 
-  async function search() {
-    var q = document.getElementById('q').value.trim();
-    if (!q) { M.toast('请输入关键词', 'bad'); return; }
+  async function search(q) {
+    if (!q) { searchInput.focus(); return; }
+    if (pendingSearch) pendingSearch.abort();
+    var request = new AbortController();
+    pendingSearch = request;
     query = q;
-    var btn = document.getElementById('searchBtn');
-    btn.disabled = true;
-    document.getElementById('resultBox').innerHTML = '<div class="skel skel-line"></div><div class="skel skel-line"></div>';
+    resultsPanel.hidden = false;
+    searchHint.textContent = '搜索中…';
+    resultBox.setAttribute('aria-busy', 'true');
+    M.skeleton(resultBox, 3);
     try {
       var url = '/api/kb/search?q=' + encodeURIComponent(q) + '&k=8';
       if (category) url += '&category=' + encodeURIComponent(category);
-      var data = await M.api(url);
-      renderResults(data);
+      var data = await M.api(url, { signal: request.signal });
+      if (pendingSearch === request) renderResults(data, q);
     } catch (err) {
-      document.getElementById('resultBox').innerHTML =
-        '<div class="banner bad">' + M.esc(M.errorText(err)) + '</div>';
+      if (request.signal.aborted) return;
+      searchHint.textContent = '搜索失败';
+      resultBox.innerHTML = '<div class="banner bad">' + M.esc(M.errorText(err)) + '</div>';
     } finally {
-      btn.disabled = false;
+      if (pendingSearch === request) {
+        pendingSearch = null;
+        resultBox.removeAttribute('aria-busy');
+      }
     }
   }
 
@@ -155,10 +163,10 @@
       renderCats();
       document.getElementById('docsBox').innerHTML = docs.length
         ? '<div class="rows">' + docs.map(function (d) {
-            return '<div class="row"><span class="row-main"><span class="row-title">' +
-              M.esc(d.title) + '</span><span class="row-sub">' + M.esc(d.doc_id) + ' · ' +
-              M.esc(d.category) + ' · ' + (d.chunk_count || 0) + ' 段</span></span>' +
-              '<span class="row-side"><span class="small faint">' + M.fmtDate(d.imported_at) + '</span></span></div>';
+            return '<button class="row clickable guide-row" type="button" data-guide="' + M.esc(d.title) +
+              '" data-category="' + M.esc(d.category) + '">' + M.icon('book') +
+              '<span class="row-main"><span class="row-title">' + M.esc(d.title) + '</span><span class="row-sub">' +
+              M.esc(d.category) + ' · ' + M.num(d.chunk_count || 0) + ' 个片段</span></span>' + M.icon('chevron') + '</button>';
           }).join('') + '</div>'
         : M.empty('知识库为空', '执行 seed 导入办事指南。');
       document.getElementById('kbBadge').textContent = docs.length + ' 篇文档';
@@ -168,14 +176,16 @@
 
     if (results[1].status === 'fulfilled') {
       var policies = (results[1].value && results[1].value.policies) || [];
+      document.getElementById('policyCount').textContent = policies.length + ' 项';
       var labels = (results[1].value && results[1].value.field_labels) || {};
       var names = {};
       policies.forEach(function (p) { names[p.policy_id] = p.name; });
       document.getElementById('policyBox').innerHTML = policies.length
         ? policies.map(function (p) {
             return '<details class="policy"><summary><span class="pname">' + M.esc(p.name) + '</span>' +
-              '<span class="psum">' + M.esc(p.amount || '') + '<br>' + M.esc(p.deadline || '') + '</span></summary>' +
+              '<span class="psum">' + M.esc(p.amount || '') + '</span>' + M.icon('chevron', 'policy-arrow') + '</summary>' +
               '<div class="pbody">' +
+                '<div class="pblock"><b>办理时间</b><p>' + M.esc(p.deadline || '以学校通知为准') + '</p></div>' +
                 '<div class="pblock"><b>申请条件</b><ul>' +
                   (p.conditions || []).map(function (c) {
                     return '<li>' + M.esc(M.condText(c, labels)) + '</li>';
@@ -183,7 +193,7 @@
                 '<div class="pblock"><b>材料</b><div class="tag-list">' +
                   (p.materials || []).map(function (x) { return '<span class="tag">' + M.esc(x) + '</span>'; }).join('') +
                 '</div></div>' +
-                '<div class="pblock"><b>出典</b><p>' + M.esc(p.source || '—') + '</p></div>' +
+                '<div class="pblock"><b>政策出处</b><p>' + M.esc(p.source || '—') + '</p></div>' +
                 ((p.exclusive_with || []).length
                   ? '<div class="pblock"><b>互斥</b><p>' + (p.exclusive_with || []).map(function (id) {
                       return M.esc(names[id] || id);
@@ -199,9 +209,32 @@
   (async function () {
     var user = await M.boot('kb');
     if (!user) return;
+    document.getElementById('searchIcon').innerHTML = M.icon('search');
     document.getElementById('searchForm').addEventListener('submit', function (e) {
       e.preventDefault();
-      search();
+      search(searchInput.value.trim());
+    });
+    document.getElementById('catChips').addEventListener('click', function (e) {
+      var button = e.target.closest('[data-cat]');
+      if (!button || button.dataset.cat === category) return;
+      selectCategory(button.dataset.cat);
+      if (query) search(query);
+    });
+    document.getElementById('docsBox').addEventListener('click', function (e) {
+      var button = e.target.closest('[data-guide]');
+      if (!button) return;
+      searchInput.value = button.dataset.guide;
+      selectCategory(button.dataset.category);
+      searchInput.focus();
+      search(button.dataset.guide);
+    });
+    resultBox.addEventListener('click', function (e) {
+      var button = e.target.closest('[data-expand]');
+      if (!button) return;
+      var excerpt = document.getElementById(button.getAttribute('aria-controls'));
+      var expanded = excerpt.classList.toggle('open');
+      button.setAttribute('aria-expanded', expanded);
+      button.textContent = expanded ? '收起片段' : '展开片段';
     });
     await loadMeta();
   })();

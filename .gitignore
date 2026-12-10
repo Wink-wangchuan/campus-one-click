@@ -22,3 +22,12 @@ data/tickets.jsonl
 
 # 初始账号明文密码
 初始账号.txt
+
+# Vue 前端构建产物与依赖
+campus-web/node_modules/
+campus-web/dist/
+
+# Java 后端构建产物与运行时数据库
+campus-java/target/
+campus-java/data/
+campus-java/logs/

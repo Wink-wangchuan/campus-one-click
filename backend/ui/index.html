@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>总览 · 校园办事通</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='11' fill='%231f7a63'/%3E%3Cpath d='M10 21h6.2l2.6-7 4.2 13 2.4-6H30' stroke='white' stroke-width='2.4' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="icon" type="image/svg+xml" href="/assets/campus-mark.svg">
 <link rel="stylesheet" href="assets/ui.css">
 <script>(function(){try{var m=localStorage.getItem('mist-theme')||'auto';var d=window.matchMedia('(prefers-color-scheme: dark)').matches;document.documentElement.setAttribute('data-theme',m==='auto'?(d?'dark':'light'):m);}catch(e){}})();</script>
 </head>
@@ -14,28 +14,26 @@
 
 <main class="page" id="main">
   <div class="wrap">
-    <section class="pagehead">
+    <section class="pagehead home-intro">
       <div>
-        <p class="eyebrow">Overview</p>
-        <h1 id="greet">你好</h1>
-        <p class="lede" id="subline">正在读取今天的校园事务…</p>
+        <h1>校园服务</h1>
+        <p class="lede" id="subline">查询校园政策、核对资助条件，提交报修并跟进工单。</p>
       </div>
       <div class="head-actions">
-        <span class="badge plain" id="statusPill">连接中</span>
         <button class="btn small" id="refreshBtn" type="button">刷新数据</button>
       </div>
     </section>
 
     <div class="stack">
-      <div class="quick-grid" id="quickGrid"></div>
-      <div class="metrics" id="metricsBox">
+      <nav class="quick-grid" id="quickGrid" aria-label="常用服务"></nav>
+      <div class="metrics cols-4" id="metricsBox" aria-live="polite">
         <div class="glass metric"><span class="metric-label">加载中</span><span class="metric-value">—</span></div>
         <div class="glass metric"><span class="metric-label">加载中</span><span class="metric-value">—</span></div>
         <div class="glass metric"><span class="metric-label">加载中</span><span class="metric-value">—</span></div>
         <div class="glass metric"><span class="metric-label">加载中</span><span class="metric-value">—</span></div>
       </div>
 
-      <div class="grid-2">
+      <div class="grid-2 home-feed">
         <section class="glass panel">
           <header class="panel-head">
             <h2>最近工单</h2>
@@ -44,16 +42,14 @@
           <div class="panel-body tight" id="ticketList"><div class="skel skel-line"></div></div>
         </section>
 
-        <section class="glass panel">
+        <section class="glass panel" id="pulsePanel" hidden>
           <header class="panel-head">
-            <h2>系统脉搏</h2>
-            <span class="hint" id="pulseHint">—</span>
+            <h2>系统运行</h2>
+            <span class="badge plain" id="statusPill">连接中</span>
           </header>
           <div class="panel-body" id="pulseBox"><div class="skel skel-line"></div></div>
         </section>
       </div>
-
-      <div class="grid-3" id="capGrid"></div>
 
       <section class="glass panel" id="tracePanel" hidden>
         <header class="panel-head">
@@ -66,7 +62,6 @@
   </div>
 </main>
 
-<nav id="dock"></nav>
 <div id="toastHost" class="toast-host"></div>
 
 <script src="assets/ui.js"></script>
@@ -76,17 +71,24 @@
   var M = window.Mist;
   var user = null;
 
-  function quickActions(role) {
+  function quickActions() {
     var items = [
-      { href: '/chat.html', icon: 'chat', title: '问一问', desc: '政策、流程、办事指南' },
-      { href: '/repair.html', icon: 'wrench', title: '设施报修', desc: '拍照或文字，自动建单' },
-      { href: '/tickets.html', icon: 'ticket', title: '查工单', desc: '受理、派单、完工进度' },
-      { href: '/decide.html', icon: 'scale', title: '资格判定', desc: '资助能申请什么、差什么' }
+      { href: '/chat.html', icon: 'chat', title: '问校园政策', desc: '查办事流程和指南' },
+      { href: '/repair.html', icon: 'wrench', title: '设施报修', desc: '上传照片或填写描述' },
+      { href: '/tickets.html', icon: 'ticket', title: '查工单进度', desc: '看受理、派单和完工' },
+      { href: '/decide.html', icon: 'scale', title: '判定资助资格', desc: '核对条件与申请材料' }
     ];
+    if (user && user.role === '维修工') {
+      items = items.filter(function (it) { return it.href === '/tickets.html' || it.href === '/kb.html'; });
+      items.push({ href: '/kb.html', icon: 'book', title: '维修知识库', desc: '查故障处理与办事指南' });
+    }
+    var grid = document.getElementById('quickGrid');
+    grid.classList.toggle('cols-2', items.length <= 2);
     return items.map(function (it) {
       return '<a class="quick" href="' + it.href + '">' +
         '<span class="qicon">' + M.icon(it.icon, 'lg') + '</span>' +
-        '<b>' + it.title + '</b><span>' + it.desc + '</span></a>';
+        '<b>' + it.title + '</b><span class="quick-desc">' + it.desc + '</span>' +
+        M.icon('chevron', 'quick-arrow') + '</a>';
     }).join('');
   }
 
@@ -94,13 +96,13 @@
     return '<article class="glass metric">' +
       '<span class="metric-label">' + M.esc(label) + '</span>' +
       '<span class="metric-value">' + value + (small ? '<small>' + M.esc(small) + '</small>' : '') + '</span>' +
-      '<span class="metric-foot">' + M.esc(foot || '') + '</span></article>';
+      (foot ? '<span class="metric-foot">' + M.esc(foot) + '</span>' : '') + '</article>';
   }
 
   function renderTickets(list) {
     var box = document.getElementById('ticketList');
     if (!list || !list.length) {
-      box.innerHTML = M.empty('还没有工单', '去「设施报修」提交第一条，或让同学帮你报修。');
+      box.innerHTML = M.empty('还没有工单', '提交报修后，可在这里查看处理进度。');
       return;
     }
     box.innerHTML = '<div class="rows">' + list.map(function (t) {
@@ -137,7 +139,10 @@
         '<b class="small">' + M.num(metrics['失败数'] || 0) + '</b></div>' +
       '</div>' +
       '<div class="banner" style="margin-top:14px">' + M.esc(vision) + '</div>';
-    document.getElementById('pulseHint').textContent = '数据来自 SQLite traces';
+    var pill = document.getElementById('statusPill');
+    var healthy = health && health.status === 'ok';
+    pill.className = 'badge ' + (healthy ? 'ok' : 'bad');
+    pill.textContent = healthy ? '服务正常' : '连接异常';
   }
 
   function renderTraces(list) {
@@ -158,61 +163,39 @@
     panel.hidden = false;
   }
 
-  function renderCapabilities() {
-    document.getElementById('capGrid').innerHTML =
-      '<section class="glass capability"><span class="num">01 / SEE</span><h3>能看</h3>' +
-      '<p>拍照识别故障类型与紧急度，先给自助排查方案；置信度不足时强制人工确认，不擅自派单。</p>' +
-      '<a class="chip sm" href="/repair.html">去报修 →</a></section>' +
-      '<section class="glass capability"><span class="num">02 / COMPUTE</span><h3>能算</h3>' +
-      '<p>结构化政策规则推理：能申请什么、差什么条件、要什么材料、什么时候截止，每条结论带出处。</p>' +
-      '<a class="chip sm" href="/decide.html">去判定 →</a></section>' +
-      '<section class="glass capability"><span class="num">03 / ACT</span><h3>能办</h3>' +
-      '<p>文本或拍照报修都能落成工单，按角色推进受理、派单、完工，全程留痕可查。</p>' +
-      '<a class="chip sm" href="/tickets.html">看工单 →</a></section>';
-  }
-
   async function load() {
     var btn = document.getElementById('refreshBtn');
     btn.disabled = true;
     btn.textContent = '刷新中…';
     try {
-      var results = await Promise.allSettled([
-        M.api('/api/health'),
-        M.api('/api/stats'),
-        M.api('/api/tickets?limit=6'),
-        M.api('/api/metrics'),
-        user.role === '管理员' ? M.api('/api/traces?limit=8') : Promise.resolve(null)
-      ]);
-      var health = results[0].status === 'fulfilled' ? results[0].value : {};
-      var stats = results[1].status === 'fulfilled' ? results[1].value : {};
-      var tickets = results[2].status === 'fulfilled' ? results[2].value.tickets : [];
-      var metrics = results[3].status === 'fulfilled' ? results[3].value : {};
-      var traces = results[4].status === 'fulfilled' ? results[4].value : null;
-
-      var ok = health && health.status === 'ok';
-      var pill = document.getElementById('statusPill');
-      pill.className = 'badge ' + (ok ? 'ok' : 'bad');
-      pill.textContent = ok ? '服务正常' : '服务异常';
-
+      var isAdmin = user.role === '管理员';
+      var seesAll = user.role !== '学生';
+      var paths = ['/api/stats', '/api/tickets?limit=6'];
+      if (isAdmin) paths.push('/api/health', '/api/traces?limit=8');
+      var [statsResult, ticketsResult, health, traces] = await Promise.allSettled(paths.map(path => M.api(path)));
+      var stats = statsResult.value || {};
+      var metrics = stats['指标'] || {};
       var tk = stats['工单'] || {};
-      var kb = stats['知识库'] || {};
       var byStatus = tk['按状态'] || {};
       var pending = (Number(byStatus['已受理']) || 0) + (Number(byStatus['派单中']) || 0);
-      var isAdmin = user.role === '管理员';
-      document.getElementById('metricsBox').innerHTML =
-        metric(isAdmin ? '工单总数' : '我的工单', M.num(tk['总数'] || 0), '今日新增 ' + M.num(tk['今日新增'] || 0)) +
-        metric('待处理', M.num(pending), '已受理 + 派单中') +
-        metric('知识片段', M.num(kb['片段数'] || 0), (kb['文档数'] || 0) + ' 篇办事指南') +
-        metric('平均时延', M.num(metrics['平均时延(ms)'] || 0, 1), 'P95 ' + M.num(metrics['P95时延(ms)'] || 0, 1) + ' ms', 'ms');
-
-      renderTickets(tickets);
-      renderPulse(stats, health);
-      if (traces && traces.traces) renderTraces(traces.traces);
-
-      document.getElementById('subline').textContent =
-        (user.dept || '校园事务') + ' · ' + new Date().toLocaleDateString('zh-CN', {
-          year: 'numeric', month: 'long', day: 'numeric', weekday: 'long'
-        });
+      var values = seesAll
+        ? metric('工单总数', M.num(tk['总数'] || 0), '今日新增 ' + M.num(tk['今日新增'] || 0)) +
+          metric('待处理', M.num(pending), '已受理与派单中') +
+          metric('已完工', M.num(byStatus['已完工'] || 0)) +
+          metric('平均响应时间', M.num(metrics['平均时延(ms)'] || 0, 1), '', 'ms')
+        : metric('我的工单', M.num(tk['总数'] || 0)) +
+          metric('已受理', M.num(byStatus['已受理'] || 0)) +
+          metric('派单中', M.num(byStatus['派单中'] || 0)) +
+          metric('已完工', M.num(byStatus['已完工'] || 0));
+      document.getElementById('metricsBox').innerHTML = statsResult.status === 'fulfilled'
+        ? values : '<p class="banner bad">工单统计读取失败，请刷新重试。</p>';
+      if (ticketsResult.status === 'fulfilled') renderTickets(ticketsResult.value.tickets);
+      else document.getElementById('ticketList').innerHTML = M.empty('工单读取失败', '请点刷新数据重试。');
+      if (isAdmin) {
+        if (statsResult.status === 'fulfilled') renderPulse(stats, health.value);
+        else document.getElementById('pulseBox').innerHTML = M.empty('运行数据读取失败', '请点刷新数据重试。');
+        if (traces.status === 'fulfilled') renderTraces(traces.value.traces);
+      }
     } catch (err) {
       M.toast(M.errorText(err), 'bad');
     } finally {
@@ -224,9 +207,13 @@
   (async function () {
     user = await M.boot('index');
     if (!user) return;
-    document.getElementById('greet').textContent = M.greeting() + '，' + user.name;
-    document.getElementById('quickGrid').innerHTML = quickActions(user.role);
-    renderCapabilities();
+    var denied = new URLSearchParams(location.search).get('denied');
+    if (denied) M.toast('当前账号没有访问「' + denied + '」的权限', 'bad');
+    document.getElementById('quickGrid').innerHTML = quickActions();
+    if (user.role === '管理员') {
+      document.querySelector('.home-feed').classList.add('has-ops');
+      document.getElementById('pulsePanel').hidden = false;
+    }
     document.getElementById('refreshBtn').addEventListener('click', load);
     await load();
   })();

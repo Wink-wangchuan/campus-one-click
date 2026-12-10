@@ -94,6 +94,7 @@ def init_db(verbose: bool = False) -> dict:
         for table, columns in {
             "tickets": {"owner_id": "TEXT", "request_id": "TEXT"},
             "uploads": {"owner_id": "TEXT", "vision_json": "TEXT"},
+            "users": {"status": "TEXT NOT NULL DEFAULT 'active'"},
         }.items():
             existing = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
             for name, sql_type in columns.items():
@@ -116,7 +117,7 @@ def counts() -> dict:
     conn = get_conn()
     out = {}
     for t in ("kb_docs", "kb_chunks", "policies", "tickets", "ticket_events",
-              "traces", "decisions", "eval_cases", "eval_runs", "uploads"):
+              "traces", "decisions", "eval_cases", "eval_runs", "uploads", "account_requests"):
         try:
             out[t] = conn.execute(f"SELECT COUNT(*) AS c FROM {t}").fetchone()["c"]
         except sqlite3.OperationalError:

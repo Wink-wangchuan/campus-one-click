@@ -1,0 +1,496 @@
+:root {
+  --bg-0: #05080f;
+  --bg-1: #070d18;
+  --bg-2: #0b1424;
+  --panel: rgba(17, 27, 45, 0.72);
+  --panel-solid: #101a2c;
+  --panel-strong: rgba(22, 34, 56, 0.9);
+  --line: rgba(122, 166, 232, 0.16);
+  --line-strong: rgba(122, 166, 232, 0.3);
+  --ink-1: #e9f1ff;
+  --ink-2: #c2d2ea;
+  --ink-3: #8ba0bf;
+  --ink-4: #63789a;
+  --accent: #38bdf8;
+  --accent-2: #22d3ee;
+  --accent-3: #8b5cf6;
+  --accent-soft: rgba(56, 189, 248, 0.12);
+  --success: #34d399;
+  --warning: #fbbf24;
+  --danger: #fb7185;
+  --radius-lg: 18px;
+  --radius-md: 12px;
+  --radius-sm: 9px;
+  --shadow-1: 0 18px 48px rgba(0, 0, 0, 0.36);
+  --glow: 0 0 0 1px rgba(56, 189, 248, 0.18), 0 10px 40px rgba(14, 116, 170, 0.16);
+
+  --el-color-primary: #38bdf8;
+  --el-color-primary-light-3: #6fd0fa;
+  --el-color-primary-light-5: #9adcfc;
+  --el-color-primary-light-7: #c2e9fd;
+  --el-color-primary-light-8: #d8f1fe;
+  --el-color-primary-light-9: #eef9ff;
+  --el-color-primary-dark-2: #0ea5e9;
+  --el-bg-color: #0d1626;
+  --el-bg-color-overlay: #101c2f;
+  --el-bg-color-page: #05080f;
+  --el-text-color-primary: #e9f1ff;
+  --el-text-color-regular: #c2d2ea;
+  --el-text-color-secondary: #8ba0bf;
+  --el-text-color-placeholder: #63789a;
+  --el-border-color: rgba(122, 166, 232, 0.2);
+  --el-border-color-light: rgba(122, 166, 232, 0.14);
+  --el-border-color-lighter: rgba(122, 166, 232, 0.1);
+  --el-fill-color: rgba(255, 255, 255, 0.04);
+  --el-fill-color-light: rgba(255, 255, 255, 0.05);
+  --el-fill-color-blank: #0d1626;
+  --el-mask-color: rgba(3, 6, 12, 0.72);
+  --el-border-radius-base: 9px;
+  --el-font-family: 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', system-ui, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  font-family: var(--el-font-family);
+  color: var(--ink-1);
+  background:
+    radial-gradient(1100px 620px at 12% -10%, rgba(56, 189, 248, 0.12), transparent 62%),
+    radial-gradient(900px 560px at 92% 8%, rgba(139, 92, 246, 0.12), transparent 62%),
+    linear-gradient(180deg, var(--bg-0) 0%, var(--bg-1) 55%, var(--bg-0) 100%);
+  background-attachment: fixed;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* 不显示滚动条，但保留滚轮滚动 */
+::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+
+* {
+  scrollbar-width: none;
+}
+
+a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+a:hover {
+  opacity: 0.82;
+}
+
+/* ---------- 页面骨架 ---------- */
+
+.page {
+  padding: 24px 28px 36px;
+  max-width: 1380px;
+  margin: 0 auto;
+}
+
+.page-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 20px;
+  flex-wrap: wrap;
+}
+
+.page-head h1 {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+}
+
+.page-head p {
+  margin: 7px 0 0;
+  font-size: 13px;
+  color: var(--ink-3);
+}
+
+.card,
+.glass {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  padding: 20px 22px;
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow: var(--shadow-1);
+}
+
+.card + .card {
+  margin-top: 16px;
+}
+
+.card-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.card-title h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.muted {
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.mono {
+  font-family: 'JetBrains Mono', Consolas, monospace;
+  font-size: 12.5px;
+}
+
+.empty {
+  padding: 44px 0;
+  text-align: center;
+  color: var(--ink-4);
+  font-size: 13px;
+}
+
+.status-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  margin-right: 6px;
+  background: var(--success);
+  box-shadow: 0 0 10px rgba(52, 211, 153, 0.8);
+}
+
+.status-dot.down {
+  background: var(--danger);
+  box-shadow: 0 0 10px rgba(251, 113, 133, 0.8);
+}
+
+/* ---------- 统计卡片 ---------- */
+
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(176px, 1fr));
+  gap: 14px;
+}
+
+.stat-card {
+  position: relative;
+  overflow: hidden;
+  padding: 18px 20px;
+  border-radius: var(--radius-lg);
+  background: linear-gradient(150deg, rgba(23, 37, 62, 0.86), rgba(13, 22, 38, 0.82));
+  border: 1px solid var(--line);
+  transition: transform 0.18s ease, border-color 0.18s ease;
+}
+
+.stat-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--line-strong);
+}
+
+.stat-card .label {
+  font-size: 12.5px;
+  color: var(--ink-3);
+}
+
+.stat-card .value {
+  margin-top: 9px;
+  font-size: 32px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  color: var(--ink-1);
+  font-variant-numeric: tabular-nums;
+}
+
+.stat-card .hint {
+  margin-top: 5px;
+  font-size: 12px;
+  color: var(--ink-4);
+}
+
+.stat-card.accent::after {
+  content: '';
+  position: absolute;
+  right: -26px;
+  top: -26px;
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(56, 189, 248, 0.22), transparent 68%);
+}
+
+.stat-card .spark {
+  position: absolute;
+  right: 16px;
+  bottom: 14px;
+  font-size: 26px;
+  color: rgba(56, 189, 248, 0.28);
+}
+
+/* ---------- 快捷入口 ---------- */
+
+.quick-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(196px, 1fr));
+  gap: 14px;
+}
+
+.quick-card {
+  display: flex;
+  gap: 13px;
+  align-items: center;
+  padding: 16px 18px;
+  background: rgba(18, 29, 48, 0.72);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  cursor: pointer;
+  transition: border-color 0.16s ease, transform 0.16s ease, background 0.16s ease;
+}
+
+.quick-card:hover {
+  border-color: rgba(56, 189, 248, 0.42);
+  background: rgba(24, 39, 64, 0.86);
+  transform: translateY(-1px);
+}
+
+.quick-card .icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(145deg, rgba(56, 189, 248, 0.2), rgba(139, 92, 246, 0.16));
+  color: var(--accent);
+  font-size: 20px;
+  border: 1px solid rgba(56, 189, 248, 0.22);
+}
+
+.quick-card strong {
+  display: block;
+  font-size: 14px;
+}
+
+.quick-card span {
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+/* ---------- 通用小元件 ---------- */
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.1);
+  border: 1px solid rgba(56, 189, 248, 0.22);
+  color: #9bdcff;
+  font-size: 12px;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.chip:hover {
+  background: rgba(56, 189, 248, 0.18);
+  border-color: rgba(56, 189, 248, 0.42);
+}
+
+.chip.plain {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: var(--line);
+  color: var(--ink-2);
+  cursor: default;
+}
+
+.tag {
+  display: inline-block;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  line-height: 1.7;
+  border: 1px solid transparent;
+}
+
+.tag.cyan {
+  color: #7dd3fc;
+  background: rgba(56, 189, 248, 0.12);
+  border-color: rgba(56, 189, 248, 0.26);
+}
+
+.tag.green {
+  color: #6ee7b7;
+  background: rgba(52, 211, 153, 0.12);
+  border-color: rgba(52, 211, 153, 0.26);
+}
+
+.tag.amber {
+  color: #fcd34d;
+  background: rgba(251, 191, 36, 0.12);
+  border-color: rgba(251, 191, 36, 0.26);
+}
+
+.tag.red {
+  color: #fda4af;
+  background: rgba(251, 113, 133, 0.12);
+  border-color: rgba(251, 113, 133, 0.26);
+}
+
+.tag.gray {
+  color: var(--ink-3);
+  background: rgba(255, 255, 255, 0.05);
+  border-color: var(--line);
+}
+
+.link {
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.link:hover {
+  opacity: 0.8;
+  text-decoration: none;
+}
+
+/* ---------- Element Plus 深色适配 ---------- */
+
+.el-button {
+  font-weight: 500;
+}
+
+.el-button--primary {
+  --el-button-bg-color: linear-gradient(135deg, #0ea5e9, #38bdf8);
+  background: linear-gradient(135deg, #0ea5e9, #38bdf8);
+  border: none;
+  color: #04121f;
+  box-shadow: 0 8px 22px rgba(14, 165, 233, 0.28);
+}
+
+.el-button--primary:hover,
+.el-button--primary:focus {
+  background: linear-gradient(135deg, #38bdf8, #22d3ee);
+  color: #04121f;
+}
+
+.el-button--default {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: var(--line-strong);
+  color: var(--ink-2);
+}
+
+.el-button--default:hover {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(56, 189, 248, 0.4);
+  color: var(--ink-1);
+}
+
+.el-input__wrapper,
+.el-textarea__inner,
+.el-select__wrapper {
+  background: rgba(8, 15, 27, 0.72) !important;
+  box-shadow: 0 0 0 1px var(--line) inset !important;
+  border-radius: var(--radius-sm);
+}
+
+.el-input__wrapper.is-focus,
+.el-select__wrapper.is-focused {
+  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.55) inset !important;
+}
+
+.el-input__inner,
+.el-textarea__inner {
+  color: var(--ink-1);
+}
+
+.el-table {
+  --el-table-bg-color: transparent;
+  --el-table-tr-bg-color: transparent;
+  --el-table-header-bg-color: rgba(255, 255, 255, 0.03);
+  --el-table-border-color: var(--line);
+  --el-table-row-hover-bg-color: rgba(56, 189, 248, 0.06);
+  background: transparent;
+}
+
+.el-table th.el-table__cell {
+  background: rgba(255, 255, 255, 0.03) !important;
+  color: var(--ink-3);
+  font-weight: 500;
+}
+
+.el-table tr,
+.el-table td.el-table__cell {
+  background: transparent;
+}
+
+.el-dialog,
+.el-drawer,
+.el-message-box {
+  background: var(--panel-solid) !important;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg) !important;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.55);
+}
+
+.el-dialog__title,
+.el-drawer__title {
+  color: var(--ink-1);
+  font-weight: 600;
+}
+
+.el-dropdown-menu {
+  background: var(--panel-solid) !important;
+  border: 1px solid var(--line);
+}
+
+.el-dropdown-menu__item {
+  color: var(--ink-2);
+}
+
+.el-dropdown-menu__item:hover {
+  background: rgba(56, 189, 248, 0.1) !important;
+  color: var(--ink-1) !important;
+}
+
+.el-tag {
+  border-radius: 999px;
+}
+
+.el-message {
+  background: var(--panel-solid);
+  border: 1px solid var(--line);
+}
+
+.el-form-item__label {
+  color: var(--ink-3);
+}
+
+.el-empty__description p {
+  color: var(--ink-4);
+}
+
+@media (max-width: 720px) {
+  .page {
+    padding: 16px 14px 30px;
+  }
+
+  .page-head h1 {
+    font-size: 20px;
+  }
+}

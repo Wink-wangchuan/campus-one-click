@@ -1,8 +1,8 @@
 /* =====================================================================
-   ui.js —— 校园办事通 · Mist 前端公共层（v4，全量重写）
+   ui.js —— 校园办事通 · LabWise 前端公共层
    ---------------------------------------------------------------------
    只做四件事：
-     1) 顶栏 / 移动端 Dock 的渲染与身份展示
+     1) 外壳渲染：左侧导航 + 顶栏 + 移动端抽屉，以及身份展示
      2) 统一的 fetch 封装（JSON、401 跳登录、错误上抛）
      3) 常用格式化与状态徽标
      4) 弹层基础件：Toast / Confirm / Drawer / Sheet
@@ -16,39 +16,40 @@
 
   /* ---------------- 图标 ---------------- */
   const P = {
-    home: '<path d="M3 10.7 12 3l9 7.7V21a1 1 0 0 1-1 1h-5.2v-6.6H9.2V22H4a1 1 0 0 1-1-1z"/>',
-    chat: '<path d="M21 11.6a8 8 0 0 1-8 8H8l-4 2.6v-3.9A8 8 0 1 1 21 11.6z"/><path d="M8.5 11.5h7M8.5 8.5h4.5"/>',
-    wrench: '<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.8 2.8-2.2-2.2z"/>',
-    ticket: '<path d="M4 7h16v3.2a1.8 1.8 0 0 0 0 3.6V17H4v-3.2a1.8 1.8 0 0 0 0-3.6z"/><path d="M9 7v10" stroke-dasharray="2 3"/>',
-    scale: '<path d="M12 3v18M5 7h14"/><path d="m7.5 7-3 6h6zM16.5 7l3 6h-6z"/>',
-    book: '<path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v18H6.5A2.5 2.5 0 0 0 4 23.5z"/><path d="M4 5.5v15"/>',
-    activity: '<path d="M3 12h4l2.2-6.5L13.4 19l2.3-7H21"/>',
-    user: '<circle cx="12" cy="8" r="3.6"/><path d="M4.5 21a7.5 7.5 0 0 1 15 0"/>',
-    sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
-    moon: '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/>',
-    auto: '<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v17a8.5 8.5 0 0 0 0-17z" fill="currentColor" stroke="none"/>',
-    search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>',
-    plus: '<path d="M12 5v14M5 12h14"/>',
-    close: '<path d="m6 6 12 12M18 6 6 18"/>',
-    check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
-    alert: '<path d="M12 3 2.8 20h18.4z"/><path d="M12 9v5M12 17.2v.1"/>',
-    clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
-    image: '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="8.5" cy="9" r="1.6"/><path d="m4.5 17 5-5 4 4 2.5-2.5 4 4"/>',
-    arrow: '<path d="M5 12h14M14 7l5 5-5 5"/>',
-    logout: '<path d="M15 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4"/><path d="M10 8l-4 4 4 4M6 12h9"/>',
-    more: '<circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/>',
-    refresh: '<path d="M20 11a8 8 0 1 0-1.8 6.7"/><path d="M20 5v6h-6"/>',
-    file: '<path d="M6 3h7l5 5v13H6z"/><path d="M13 3v5h5"/>',
-    send: '<path d="M4 12 20 4l-3 16-5.5-5z"/><path d="m11.5 15 8.5-11"/>',
-    chevron: '<path d="m9 5 7 7-7 7"/>',
-    shield: '<path d="M12 3 4.5 6v5.5c0 4.5 3.2 7.7 7.5 9.5 4.3-1.8 7.5-5 7.5-9.5V6z"/><path d="m9 12 2 2 4-4"/>'
+    home: '<rect x="4" y="4" width="6" height="6" rx="1.4"/><rect x="14" y="4" width="6" height="6" rx="1.4"/><rect x="4" y="14" width="6" height="6" rx="1.4"/><rect x="14" y="14" width="6" height="6" rx="1.4"/>',
+    chat: '<path d="M6 4.5h12a2.5 2.5 0 0 1 2.5 2.5v8a2.5 2.5 0 0 1-2.5 2.5h-6.5l-5 3v-3H6A2.5 2.5 0 0 1 3.5 15V7A2.5 2.5 0 0 1 6 4.5z"/><path d="M8 9.5h8m-8 4h5"/>',
+    wrench: '<path d="M20.4 8.5a4.7 4.7 0 0 1-6.7 4.3l-6.7 7a1.9 1.9 0 0 1-2.7-2.7l7-6.7a4.7 4.7 0 0 1 4.3-6.7l-2 2.1 1.8 2.8 2.8 1.8z"/>',
+    ticket: '<rect x="6" y="5.5" width="12" height="15" rx="2"/><path d="M9.5 5.5v-1A1.5 1.5 0 0 1 11 3h2a1.5 1.5 0 0 1 1.5 1.5v1m-5 5h5m-5 4h5"/>',
+    scale: '<rect x="4" y="5" width="16" height="14" rx="3"/><path d="M4 9h16m-11 5 2 2 4-4"/>',
+    book: '<path d="M12 6.5C9.8 4.5 6.5 4.4 3.5 5.6v13C6.5 17.4 9.8 17.5 12 19.5c2.2-2 5.5-2.1 8.5-.9v-13c-3-1.2-6.3-1.1-8.5.9zm0 0v13"/>',
+    activity: '<path d="M4 19.5h16M6.5 16v-3m5.5 3V9m5.5 7V5"/>',
+    user: '<circle cx="12" cy="8" r="3.4"/><path d="M5 20a7 7 0 0 1 14 0"/>',
+    sun: '<circle cx="12" cy="12" r="3.8"/><path d="M12 3v2m0 14v2M3 12h2m14 0h2M5.6 5.6 7 7m10 10 1.4 1.4m0-12.8L17 7M7 17l-1.4 1.4"/>',
+    moon: '<path d="M19.7 14.6A8 8 0 0 1 9.4 4.3a8 8 0 1 0 10.3 10.3z"/>',
+    auto: '<rect x="4" y="5" width="16" height="11" rx="2"/><path d="M8.5 20h7M12 16v4m-3-9.5h6"/>',
+    search: '<circle cx="10.5" cy="10.5" r="5.8"/><path d="m15 15 5 5"/>',
+    plus: '<path d="M12 5.5v13m-6.5-6.5h13"/>',
+    close: '<path d="m6.5 6.5 11 11m0-11-11 11"/>',
+    check: '<path d="m5.5 12 4 4 9-9"/>',
+    alert: '<path d="m10.3 5.4-6.5 11A1.7 1.7 0 0 0 5.3 19h13.4a1.7 1.7 0 0 0 1.5-2.6l-6.5-11a2 2 0 0 0-3.4 0zM12 9v4m0 3h.01"/>',
+    clock: '<circle cx="12" cy="12" r="8"/><path d="M12 7.5V12l3.5 2"/>',
+    image: '<rect x="3.5" y="4.5" width="17" height="15" rx="3"/><circle cx="9" cy="9.5" r="1.3"/><path d="m4.5 17 4-4 3 3 3.5-4 4.5 5"/>',
+    arrow: '<path d="M4.5 12h14m-5-5 5 5-5 5"/>',
+    logout: '<path d="M10 4.5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h4M9 12h11m-4-4 4 4-4 4"/>',
+    more: '<circle cx="5.5" cy="12" r="1.45" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.45" fill="currentColor" stroke="none"/><circle cx="18.5" cy="12" r="1.45" fill="currentColor" stroke="none"/>',
+    menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+    refresh: '<path d="M19.5 5.5v5h-5m4.9-.1a7.6 7.6 0 1 0-1.6 7.1"/>',
+    file: '<path d="M7 3.5h6l5 5V19a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 6 19V5a1.5 1.5 0 0 1 1-1.5zm5.5 0V9H18"/>',
+    send: '<path d="m4 10.8 15.5-6.5-4.7 15.4-3.4-6.4L4 10.8zm7.4 2.5 6.5-7.1"/>',
+    chevron: '<path d="m9.5 6 6 6-6 6"/>',
+    shield: '<path d="m12 3.5 7 3v4.8c0 4.4-2.9 7.4-7 9.2-4.1-1.8-7-4.8-7-9.2V6.5zm-3 8.4 2 2 4-4"/>'
   };
 
   function icon(name, cls) {
     const d = P[name] || P.home;
     return '<svg class="icon ' + (cls || '') + '" viewBox="0 0 24 24" fill="none" ' +
-      'stroke="currentColor" stroke-width="1.8" stroke-linecap="round" ' +
-      'stroke-linejoin="round" aria-hidden="true">' + d + '</svg>';
+      'stroke="currentColor" stroke-width="1.85" stroke-linecap="round" ' +
+      'stroke-linejoin="round" aria-hidden="true" focusable="false">' + d + '</svg>';
   }
 
   /* ---------------- 基础工具 ---------------- */
@@ -229,82 +230,141 @@
     } catch (e) { /* 旧浏览器忽略 */ }
   }
 
-  /* ---------------- 顶栏 / Dock ---------------- */
+  /* ---------------- 外壳：侧栏 / 顶栏 / 抽屉 ---------------- */
   const NAV = [
-    { href: '/', page: 'index', label: '总览', icon: 'home' },
-    { href: '/chat.html', page: 'chat', label: '问一问', icon: 'chat' },
-    { href: '/repair.html', page: 'repair', label: '报修', icon: 'wrench' },
-    { href: '/tickets.html', page: 'tickets', label: '工单', icon: 'ticket' },
-    { href: '/decide.html', page: 'decide', label: '资格判定', icon: 'scale' },
-    { href: '/kb.html', page: 'kb', label: '知识库', icon: 'book' },
-    { href: '/ops.html', page: 'ops', label: '观测', icon: 'activity', admin: true }
+    { href: '/', page: 'index', label: '总览', title: '总览', icon: 'home' },
+    { href: '/chat.html', page: 'chat', label: '问一问', title: '问一问', icon: 'chat',
+      roles: ['学生', '教师', '管理员'] },
+    { href: '/repair.html', page: 'repair', label: '报修', title: '设施报修', icon: 'wrench',
+      roles: ['学生', '教师', '管理员'] },
+    { href: '/tickets.html', page: 'tickets', label: '工单', title: '工单中心', icon: 'ticket' },
+    { href: '/decide.html', page: 'decide', label: '资格判定', title: '资格判定', icon: 'scale',
+      roles: ['学生', '教师', '管理员'] },
+    { href: '/kb.html', page: 'kb', label: '知识库', title: '知识库', icon: 'book' },
+    { href: '/ops.html', page: 'ops', label: '管理', title: '管理与观测', icon: 'activity',
+      roles: ['管理员'] }
   ];
 
   function brandMark() {
-    return '<svg viewBox="0 0 40 40" fill="none" aria-hidden="true">' +
-      '<rect x="4" y="4" width="32" height="32" rx="10" fill="rgba(255,255,255,.14)"/>' +
-      '<path d="M10 21h6.2l2.6-7 4.2 13 2.4-6H30" stroke="#fff" stroke-width="2.4" ' +
-      'stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    return '<img src="/assets/campus-mark.svg" width="40" height="40" alt="">';
+  }
+
+  function visibleServices(user) {
+    return NAV.filter(service => !service.roles || service.roles.indexOf(user.role) >= 0);
+  }
+
+  function currentService(page) {
+    return NAV.find(service => service.page === page) || NAV[0];
+  }
+
+  function sidebarInner(user, page) {
+    const links = visibleServices(user).map(service => {
+      const current = service.page === page;
+      return '<a class="side-link' + (current ? ' on' : '') + '" href="' + service.href + '"' +
+        (current ? ' aria-current="page"' : '') + '>' +
+        icon(service.icon) + '<span>' + service.label + '</span></a>';
+    }).join('');
+    return '<div class="sidebar-brand">' +
+        '<a class="brand" href="/" aria-label="校园办事通首页">' +
+          '<span class="brand-mark">' + brandMark() + '</span>' +
+          '<span><b>校园办事通</b><small>Campus Service</small></span>' +
+        '</a>' +
+      '</div>' +
+      '<div class="sidebar-scroll">' +
+        '<p class="nav-caption">工作台</p>' +
+        '<nav class="side-nav" aria-label="主导航">' + links + '</nav>' +
+      '</div>' +
+      '<div class="sidebar-foot">' +
+        '<div class="side-user">' +
+          '<span class="avatar">' + esc(initials(user.name)) + '</span>' +
+          '<span class="side-user-main">' +
+            '<span class="side-user-name">' + esc(user.name) + '</span>' +
+            '<span class="side-user-role">' + esc(user.role) + '</span>' +
+          '</span>' +
+          '<button class="side-logout" type="button" data-logout title="退出登录" aria-label="退出登录">' +
+            icon('logout') + '</button>' +
+        '</div>' +
+      '</div>';
   }
 
   function renderTopbar(user, page) {
     const bar = $('#topbar');
     if (!bar) return;
-    const links = NAV.filter(function (n) { return !n.admin || user.role === '管理员'; })
-      .map(function (n) {
-        return '<a class="navlink' + (n.page === page ? ' on' : '') + '" href="' + n.href + '">' +
-          icon(n.icon) + '<span>' + n.label + '</span></a>';
-      }).join('');
+    const current = currentService(page);
     bar.className = 'topbar';
     bar.innerHTML =
-      '<div class="topbar-inner glass">' +
-        '<a class="brand" href="/" aria-label="校园办事通首页">' +
-          '<span class="brand-mark">' + brandMark() + '</span>' +
-          '<span><span class="brand-name">校园办事通</span>' +
-          '<span class="brand-sub">CAMPUS DESK</span></span>' +
-        '</a>' +
-        '<nav class="navlinks" aria-label="主导航">' + links + '</nav>' +
-        '<div class="top-actions">' +
-          '<button class="iconbtn" type="button" data-theme-btn aria-label="切换外观"></button>' +
-          '<span class="who" title="' + esc(user.name + ' · ' + user.role) + '">' +
-            '<span class="avatar">' + esc(initials(user.name)) + '</span>' +
-            '<span><span class="who-name">' + esc(user.name) + '</span>' +
-            '<span class="who-role">' + esc(user.role) + '</span></span>' +
-          '</span>' +
-          '<button class="iconbtn" id="logoutBtn" type="button" title="退出登录" aria-label="退出登录">' +
-            icon('logout') + '</button>' +
+      '<div class="topbar-left">' +
+        '<button class="iconbtn menu-btn" id="menuBtn" type="button" aria-label="打开导航" aria-haspopup="dialog">' +
+          icon('menu') + '</button>' +
+        '<div class="topbar-titles">' +
+          '<span class="topbar-title">' + esc(current.title) + '</span>' +
+          '<span class="topbar-crumb">校园服务 / ' + esc(current.label) + '</span>' +
         '</div>' +
+      '</div>' +
+      '<div class="top-actions">' +
+        '<button class="iconbtn" type="button" data-theme-btn aria-label="切换外观"></button>' +
+        '<span class="who" title="' + esc(user.name + ' · ' + user.role) + '">' +
+          '<span class="avatar">' + esc(initials(user.name)) + '</span>' +
+          '<span><span class="who-name">' + esc(user.name) + '</span>' +
+          '<span class="who-role">' + esc(user.role) + '</span></span>' +
+        '</span>' +
+        '<button class="iconbtn" id="logoutBtn" type="button" title="退出登录" aria-label="退出登录">' +
+          icon('logout') + '</button>' +
       '</div>';
     $('#logoutBtn').addEventListener('click', logout);
+    $('#menuBtn').addEventListener('click', function () { openSidebar(user, page); });
   }
 
-  function renderDock(user, page) {
+  function openSidebar(user, page) {
+    if ($('.sidebar-drawer')) return;
+    const node = document.createElement('dialog');
+    node.className = 'sidebar-drawer';
+    node.setAttribute('aria-label', '主导航');
+    node.innerHTML = sidebarInner(user, page);
+    const close = showModal(node);
+    const brand = $('.sidebar-brand', node);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'side-logout';
+    btn.setAttribute('aria-label', '关闭导航');
+    btn.innerHTML = icon('close');
+    btn.addEventListener('click', close);
+    brand.appendChild(btn);
+    $('[data-logout]', node)?.addEventListener('click', logout);
+  }
+
+  function renderSidebar(user, page) {
+    const aside = $('#sidebar');
+    if (!aside) return;
+    aside.className = 'sidebar';
+    aside.innerHTML = sidebarInner(user, page);
+    $('[data-logout]', aside)?.addEventListener('click', logout);
+  }
+
+  function buildShell() {
+    if ($('.layout-root')) return;
+    const bar = $('#topbar');
+    const main = $('#main');
+    if (!bar || !main) return;
     const dock = $('#dock');
-    if (!dock) return;
-    const primary = ['index', 'chat', 'repair', 'tickets'];
-    const items = primary.map(function (p) {
-      const n = NAV.filter(function (x) { return x.page === p; })[0];
-      return '<a class="dock-item' + (page === n.page ? ' on' : '') + '" href="' + n.href + '">' +
-        icon(n.icon) + '<span>' + n.label + '</span></a>';
-    }).join('');
-    dock.className = 'dock';
-    dock.innerHTML = '<div class="dock-inner glass">' + items +
-      '<button class="dock-item" type="button" id="dockMore">' + icon('more') +
-      '<span>更多</span></button></div>';
-    $('#dockMore').addEventListener('click', function () {
-      const extra = ['decide', 'kb'].concat(user.role === '管理员' ? ['ops'] : [])
-        .map(function (p) {
-          const n = NAV.filter(function (x) { return x.page === p; })[0];
-          return '<a class="row clickable" href="' + n.href + '">' +
-            '<span class="row-main"><span class="row-title">' + icon(n.icon, 'lg') + ' ' +
-            n.label + '</span></span>' + icon('chevron') + '</a>';
-        }).join('');
-      openSheet('<div class="stack-sm">' + extra +
-        '<button class="row clickable" type="button" id="sheetLogout">' +
-        '<span class="row-main"><span class="row-title">' + icon('logout', 'lg') +
-        ' 退出登录</span></span></button></div>');
-      $('#sheetLogout').addEventListener('click', logout);
-    });
+    if (dock) dock.remove();
+
+    const layout = document.createElement('div');
+    layout.className = 'layout-root';
+    const aside = document.createElement('aside');
+    aside.className = 'sidebar';
+    aside.id = 'sidebar';
+    const workspace = document.createElement('div');
+    workspace.className = 'workspace';
+    const scroll = document.createElement('div');
+    scroll.className = 'page-scroll';
+
+    bar.parentNode.insertBefore(layout, bar);
+    layout.appendChild(aside);
+    layout.appendChild(workspace);
+    workspace.appendChild(bar);
+    workspace.appendChild(scroll);
+    scroll.appendChild(main);
   }
 
   async function logout() {
@@ -322,8 +382,9 @@
     const data = await api('/api/me');
     const user = data && data.user;
     if (!user) { redirectLogin(); return null; }
+    buildShell();
+    renderSidebar(user, page);
     renderTopbar(user, page);
-    renderDock(user, page);
     bootTheme();
     document.body.setAttribute('data-ready', '1');
     return user;
@@ -352,48 +413,44 @@
   }
 
   /* ---------------- 弹层基础 ---------------- */
-  function withScrim(node, onClose) {
-    const scrim = document.createElement('div');
-    scrim.className = 'scrim';
-    document.body.appendChild(scrim);
+  function showModal(node, onClose) {
+    const opener = document.activeElement;
     document.body.appendChild(node);
-    requestAnimationFrame(function () {
-      scrim.classList.add('show');
-      node.classList.add('show');
-    });
-    function close() {
-      scrim.classList.remove('show');
-      node.classList.remove('show');
-      setTimeout(function () { scrim.remove(); node.remove(); }, 240);
-      document.removeEventListener('keydown', onKey);
+    node.addEventListener('close', function () {
+      node.remove();
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
       if (onClose) onClose();
-    }
-    function onKey(e) { if (e.key === 'Escape') close(); }
-    document.addEventListener('keydown', onKey);
-    scrim.addEventListener('click', close);
-    return close;
+    });
+    node.addEventListener('keydown', function (event) {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) node.close();
+    });
+    node.addEventListener('click', function (event) {
+      if (event.target !== node) return;
+      const box = node.getBoundingClientRect();
+      if (event.clientX < box.left || event.clientX > box.right ||
+          event.clientY < box.top || event.clientY > box.bottom) node.close();
+    });
+    node.showModal();
+    return function () { if (node.open) node.close(); };
   }
 
   function openDrawer(title, bodyHtml) {
-    const node = document.createElement('aside');
+    const node = document.createElement('dialog');
     node.className = 'drawer glass';
+    node.setAttribute('aria-label', '工单 ' + title);
     node.innerHTML =
       '<div class="drawer-head"><h2>' +
       esc(title) + '</h2><button class="iconbtn" type="button" aria-label="关闭">' +
       icon('close') + '</button></div><div class="drawer-body">' + bodyHtml + '</div>';
-    const close = withScrim(node);
+    const close = showModal(node);
     node.querySelector('.iconbtn').addEventListener('click', close);
     node.addEventListener('click', function (e) {
       if (e.target.closest('[data-drawer-close]')) close();
     });
     return { node: node, close: close };
-  }
-
-  function openSheet(html) {
-    const node = document.createElement('div');
-    node.className = 'sheet glass';
-    node.innerHTML = html;
-    return withScrim(node);
   }
 
   function confirmDialog(opts) {
@@ -402,14 +459,15 @@
       danger: false, input: null
     }, opts || {});
     return new Promise(function (resolve) {
-      const wrap = document.createElement('div');
-      wrap.className = 'dialog-wrap';
-      wrap.innerHTML =
-        '<form class="dialog" role="dialog" aria-modal="true">' +
+      const node = document.createElement('dialog');
+      node.className = 'dialog';
+      node.setAttribute('aria-label', o.title);
+      node.innerHTML =
+        '<form>' +
           '<h3>' + esc(o.title) + '</h3>' +
           (o.body ? '<p>' + esc(o.body) + '</p>' : '') +
-          (o.input ? '<div class="field"><label>' + esc(o.input.label || '备注') +
-            '</label><input type="text" name="note" maxlength="' + (o.input.max || 200) +
+          (o.input ? '<div class="field"><label for="confirmation-note">' + esc(o.input.label || '备注') +
+            '</label><input type="text" id="confirmation-note" name="note" maxlength="' + (o.input.max || 200) +
             '" placeholder="' + esc(o.input.placeholder || '') + '"></div>' : '') +
           '<div class="dialog-actions">' +
             '<button class="btn" type="button" data-cancel>' + esc(o.cancelText) + '</button>' +
@@ -417,24 +475,16 @@
             esc(o.okText) + '</button>' +
           '</div>' +
         '</form>';
-      document.body.appendChild(wrap);
-      const form = wrap.querySelector('form');
-      const input = wrap.querySelector('input[name="note"]');
+      let result = o.input ? null : false;
+      const close = showModal(node, function () { resolve(result); });
+      const form = node.querySelector('form');
+      const input = node.querySelector('input[name="note"]');
       if (input) input.focus(); else form.querySelector('[type="submit"]').focus();
-      function done(value) {
-        document.removeEventListener('keydown', onKey);
-        wrap.remove();
-        resolve(value);
-      }
-      function onKey(e) { if (e.key === 'Escape') done(o.input ? null : false); }
-      document.addEventListener('keydown', onKey);
-      wrap.addEventListener('click', function (e) { if (e.target === wrap) done(o.input ? null : false); });
-      wrap.querySelector('[data-cancel]').addEventListener('click', function () {
-        done(o.input ? null : false);
-      });
+      node.querySelector('[data-cancel]').addEventListener('click', close);
       form.addEventListener('submit', function (e) {
         e.preventDefault();
-        done(o.input ? (input.value.trim()) : true);
+        result = o.input ? input.value.trim() : true;
+        close();
       });
     });
   }
@@ -465,7 +515,7 @@
     branchLabel: branchLabel, statusBadge: statusBadge, urgencyBadge: urgencyBadge,
     sourceBadge: sourceBadge, condText: condText,
     api: api, post: post, boot: boot, logout: logout,
-    toast: toast, confirm: confirmDialog, openDrawer: openDrawer, openSheet: openSheet,
+    toast: toast, confirm: confirmDialog, openDrawer: openDrawer,
     skeleton: skeleton, empty: empty, errorText: errorText,
     icon: icon, brandMark: brandMark, cycleTheme: cycleTheme, paintTheme: paintTheme
   };

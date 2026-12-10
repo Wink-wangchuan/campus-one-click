@@ -9,8 +9,10 @@ auth.py —— 登录、身份与会话（零第三方依赖）
      通过 HttpOnly Cookie 发给浏览器；服务端每次请求拿令牌查身份。
      为什么不用 JWT：这个系统没有跨服务验签的需求，而"能随时踢人下线"
      （改密码/停用账号即失效）对一个校园系统更重要 —— 会话表天然支持。
-  3) 身份怎么用：角色只有"学生 / 管理员"两种，能力差别写在 authorize() 里，
+  3) 身份怎么用：角色分"学生 / 教师 / 维修工 / 管理员"四种，能力差别写在 can() 里，
      页面藏按钮只是界面礼貌，真正拦截在服务端（否则改个前端就能越权）。
+     角色分层参考了 LabWise 实验室预约系统的做法（学生→教师→业务管理员→系统管理员），
+     并落成本项目自己的业务闭环：学生报修 → 管理员派单 → 维修工完工。
 
 【口径说明（答辩会被问）】
   · 密码强度：服务端只做长度下限校验；演示账号初始密码随机生成，
@@ -36,7 +38,7 @@ MAX_FAILS = 5                    # 连续失败几次锁号
 LOCK_MINUTES = 5                 # 锁多久
 MIN_PASSWORD_LEN = 6
 
-ROLES = ("学生", "管理员")
+ROLES = ("学生", "教师", "维修工", "管理员")
 
 # 进程内的失败计数：{账号: [失败次数, 首次失败时间]}
 # 为什么不做成表：这是很短的临时状态，重启清零可以接受；
@@ -213,6 +215,14 @@ def login(user_id: str, password: str, client_ip: str = "", user_agent: str = ""
         store.log_login_event(user_id, 0, "账号已停用", client_ip)
         return {"ok": False, "error": "该账号已停用，请联系管理员"}
 
+    status = user.get("status") or "active"
+    if status == "pending":
+        store.log_login_event(user_id, 0, "账号待管理员审批", client_ip)
+        return {"ok": False, "error": "账号正在等待管理员审批，通过后即可登录"}
+    if status == "rejected":
+        store.log_login_event(user_id, 0, "注册申请已驳回", client_ip)
+        return {"ok": False, "error": "注册申请已被驳回，请联系管理员"}
+
     if not verify_password(user, password):
         _mark_fail(user_id)
         left = MAX_FAILS - (_fails.get(user_id, (0, _now()))[0])
@@ -232,18 +242,39 @@ def login(user_id: str, password: str, client_ip: str = "", user_agent: str = ""
 # ======================================================================
 # 页面级：谁能打开哪些页；接口级：谁能调哪些接口。
 # 前端隐藏按钮只是界面礼貌，真正的拦截在服务端，否则改前端就能越权。
-PAGES_ADMIN_ONLY = ("/ops.html",)
+PAGES_ROLE_ONLY = {
+    "/ops.html": ("管理员",),
+    # 办事类页面面向学生与教师；维修工只在工单/知识库之间工作
+    "/chat.html": ("学生", "教师", "管理员"),
+    "/repair.html": ("学生", "教师", "管理员"),
+    "/decide.html": ("学生", "教师", "管理员"),
+}
 
 
 def can(user: dict, what: str) -> bool:
-    """能力判断：can(user, "ticket.advance" | "ops.view" | "login.audit")。"""
+    """
+    能力判断：can(user, "ticket.advance" | "ticket.view_all" | "ops.view" ...)。
+
+    能力清单：
+      chat.use / kb.view / decision.use / repair.submit / ticket.view
+      ticket.view_all   看全校工单（教师、维修工、管理员）
+      ticket.advance    任意合法状态流转（管理员）
+      ticket.complete   把"派单中"完成为"已完工"（维修工）
+      ops.view          运行观测与审计（管理员）
+    """
     role = (user or {}).get("role", "")
     if role == "管理员":
         return True
-    # 学生能做什么
+    if role == "维修工":
+        return what in {"kb.view", "ticket.view", "ticket.view_all", "ticket.complete"}
+    if role == "教师":
+        return what in {"chat.use", "kb.view", "decision.use", "repair.submit",
+                        "ticket.view", "ticket.view_all"}
+    # 学生
     return what in {"ticket.view", "chat.use", "kb.view", "decision.use", "repair.submit"}
 
 
 def page_forbidden(user: dict, path: str) -> bool:
-    """这一页学生能不能看（不能看 → 服务端直接跳走，而不是"打开后报错"）。"""
-    return path in PAGES_ADMIN_ONLY and not can(user, "ops.view")
+    """这个角色能不能打开这一页（不能看 → 服务端直接跳走，而不是"打开后报错"）。"""
+    allowed = PAGES_ROLE_ONLY.get(path)
+    return bool(allowed) and (user or {}).get("role") not in allowed

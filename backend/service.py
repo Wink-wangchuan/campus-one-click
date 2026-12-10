@@ -49,6 +49,7 @@ import base64
 import binascii
 import gzip
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -67,6 +68,116 @@ _ROUTER = None
 _router_lock = threading.Lock()
 MAX_PHOTO_BYTES = 8 * 1024 * 1024
 MAX_API_BYTES = 64 * 1024
+
+# 公开注册/找回密码的简单限流（进程内，重启清零；公网演示足够用）
+_register_hits = {}
+_hits_lock = threading.Lock()
+REGISTER_LIMIT = 5          # 每 IP 每小时最多注册 5 次
+FORGOT_LIMIT = 10           # 每 IP 每小时最多提交 10 次找回申请
+RATE_WINDOW = 3600
+
+
+def _rate_allow(bucket: str, ip: str, limit: int) -> bool:
+    key = bucket + "|" + (ip or "-")
+    now_ts = datetime.now().timestamp()
+    with _hits_lock:
+        hits = [t for t in _register_hits.get(key, []) if now_ts - t < RATE_WINDOW]
+        if len(hits) >= limit:
+            _register_hits[key] = hits
+            return False
+        hits.append(now_ts)
+        _register_hits[key] = hits
+        if len(_register_hits) > 4096:
+            cutoff = now_ts - RATE_WINDOW
+            for k in list(_register_hits):
+                if not _register_hits[k] or _register_hits[k][-1] < cutoff:
+                    _register_hits.pop(k, None)
+        return True
+
+
+def api_register(body: dict, client_ip: str = "") -> dict:
+    """公开注册：先建 pending 账号，管理员审批并分配角色后才能登录。"""
+    user_id = read_text(body, "user_id", 40, required=True).strip()
+    name = read_text(body, "name", 40, required=True)
+    dept = read_text(body, "dept", 80)
+    password = body.get("password") or ""
+    if not isinstance(password, str) or len(password) > 128:
+        raise RequestError("密码格式不正确")
+    if not re.fullmatch(r"[A-Za-z0-9_.\-]{4,32}", user_id):
+        return {"error": "账号需为 4-32 位字母、数字、下划线或点"}
+    if not _rate_allow("register", client_ip, REGISTER_LIMIT):
+        return {"error": "注册过于频繁，请稍后再试"}
+    problem = auth.password_problem(password)
+    if problem:
+        return {"error": problem}
+    if store.get_user(user_id):
+        return {"error": "该账号已存在，请直接登录或联系管理员"}
+    salt, digest, iters = auth.hash_password(password)
+    store.create_pending_user(user_id, name, dept, salt, digest, iters)
+    return {"ok": True, "message": "注册成功，请等待管理员审批；审批通过后即可登录。"}
+
+
+def api_forgot_password(body: dict, client_ip: str = "") -> dict:
+    """忘记密码：不泄露账号是否存在，只落一条待管理员处理的申请。"""
+    user_id = read_text(body, "user_id", 40, required=True).strip()
+    note = read_text(body, "note", 300)
+    if not _rate_allow("forgot", client_ip, FORGOT_LIMIT):
+        return {"error": "提交过于频繁，请稍后再试"}
+    user = store.get_user(user_id)
+    if user and not user.get("disabled") and (user.get("status") or "active") == "active":
+        if not store.has_pending_request(user_id, "reset"):
+            store.create_account_request(user_id, "reset", note)
+    return {"ok": True, "message": "如果账号存在，重置申请已提交，请联系管理员处理。"}
+
+
+def api_approve_user(user_id: str, body: dict, actor: dict) -> dict:
+    role = read_text(body, "role", 10, required=True)
+    if role not in auth.ROLES:
+        return {"error": "角色只能是 学生/教师/维修工/管理员"}
+    if not store.get_user(user_id):
+        return {"error": "账号不存在"}
+    store.set_user_role(user_id, role)
+    store.set_user_status(user_id, "active")
+    store.delete_user_sessions(user_id)
+    return {"ok": True, "user_id": user_id, "role": role}
+
+
+def api_change_role(user_id: str, body: dict) -> dict:
+    role = read_text(body, "role", 10, required=True)
+    if role not in auth.ROLES:
+        return {"error": "角色只能是 学生/教师/维修工/管理员"}
+    if not store.set_user_role(user_id, role):
+        return {"error": "账号不存在"}
+    store.delete_user_sessions(user_id)
+    return {"ok": True, "user_id": user_id, "role": role}
+
+
+def api_reject_user(user_id: str) -> dict:
+    if not store.set_user_status(user_id, "rejected"):
+        return {"error": "账号不存在"}
+    store.delete_user_sessions(user_id)
+    return {"ok": True, "user_id": user_id}
+
+
+def api_resolve_request(req_id: int, body: dict, actor: dict) -> dict:
+    action = read_text(body, "action", 10, required=True)
+    req = store.get_account_request(req_id)
+    if not req or req.get("status") != "pending":
+        return {"error": "申请不存在或已处理"}
+    if action == "reject":
+        store.finish_account_request(req_id, "rejected", actor["user_id"])
+        return {"ok": True}
+    if action != "reset":
+        return {"error": "action 只能是 reset 或 reject"}
+    user = store.get_user(req["user_id"])
+    if not user:
+        return {"error": "账号不存在"}
+    password = auth.gen_password()
+    salt, digest, iters = auth.hash_password(password)
+    store.update_user_password(user["user_id"], salt, digest, iters)
+    store.delete_user_sessions(user["user_id"])
+    store.finish_account_request(req_id, "done", actor["user_id"])
+    return {"ok": True, "user_id": user["user_id"], "password": password}
 
 
 class RequestError(ValueError):
@@ -129,13 +240,17 @@ def read_profile(body):
 
 
 def ticket_scope(user: dict):
-    return None if auth.can(user, "ops.view") else user["user_id"]
+    """工单可见范围：能看全校的返回 None，否则只看本人。"""
+    return None if auth.can(user, "ticket.view_all") else user["user_id"]
 
 
-def ticket_response(ticket: dict) -> dict:
+def ticket_response(ticket: dict, user: dict = None) -> dict:
     result = {k: v for k, v in ticket.items() if k != "owner_id"}
     if result.get("image_path"):
         result["image_path"] = upload_filename(result["image_path"])
+    # 教师可查看全校工单进度，但联系方式属于学生隐私，只对受理台/维修工可见
+    if user and user.get("role") == "教师" and result.get("contact"):
+        result["contact"] = "仅受理台可见"
     if result.get("status") in store.TICKET_TRANSITIONS:
         result["next_statuses"] = store.TICKET_TRANSITIONS[result["status"]]
     return result
@@ -308,7 +423,8 @@ def api_chat(body: dict, user: dict = None) -> dict:
               "vision": upload["vision"] if upload else None,
               "request_id": f"photo:{upload['id']}" if upload else None}
     resp = get_router().answer(question, contact=read_text(body, "contact", 100),
-                               image_path=image_path, profile=profile, repair=repair)
+                               image_path=image_path, profile=profile, repair=repair,
+                               no_ticket=bool(body.get("no_ticket")))
 
     # 观测落库（服务重启后 /api/metrics 仍然算得出来）
     tr = resp.pop("trace_record", None)
@@ -432,7 +548,8 @@ UI_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui")
 # 其余接口一律要求登录：数据是学校的，不该挂在内网就谁都能看。
 PUBLIC_GET_API = ("/api/health", "/api/me")
 ADMIN_GET_API = {"/api/login_events", "/api/users", "/api/sessions",
-                 "/api/traces", "/api/eval/runs", "/api/decisions", "/api/uploads"}
+                 "/api/traces", "/api/eval/runs", "/api/decisions", "/api/uploads",
+                 "/api/account_requests"}
 
 # 只发这些后缀，别的（.py/.sql/.db）一律 404 —— 静态文件服务最常见的漏洞就是路径穿越
 _MIME = {
@@ -643,7 +760,17 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---------- 身份 ----------
     def _user(self):
-        """当前登录用户：从 Cookie 里的会话令牌解析；未登录/已过期返回 None。"""
+        """当前登录用户：从 Cookie 里的会话令牌解析；未登录/已过期返回 None。
+
+        Java 业务网关（只部署在本机回环地址）携带 X-Campus-Internal 令牌调用内部接口时，
+        直接视为内部管理员身份 —— 令牌由环境变量 CAMPUS_INTERNAL_TOKEN 注入，不进代码库。
+        """
+        internal = os.environ.get("CAMPUS_INTERNAL_TOKEN", "")
+        supplied = self.headers.get("X-Campus-Internal", "")
+        if (internal and supplied and hmac.compare_digest(supplied, internal)
+                and self._client_ip() in ("127.0.0.1", "::1")):
+            return {"user_id": "internal-service", "name": "Java 业务网关",
+                    "role": "管理员", "dept": "", "last_login_at": ""}
         return auth.current_user(auth.cookie_token(self.headers.get("Cookie", "")))
 
     def _client_ip(self) -> str:
@@ -696,13 +823,18 @@ class Handler(BaseHTTPRequestHandler):
             def limit(default, maximum=100):
                 return read_int(params.get("limit", default), "limit", 1, maximum)
 
-            # ---------- 登录页：未登录时唯一能打开的页面 ----------
-            if path in ("/login.html", "/login"):
+            # ---------- 登录 / 注册 / 找回密码：未登录可访问 ----------
+            public_pages = {
+                "/login.html": "login.html", "/login": "login.html",
+                "/register.html": "register.html", "/register": "register.html",
+                "/forgot.html": "forgot.html", "/forgot": "forgot.html",
+            }
+            if path in public_pages:
                 if self._user():
-                    return self._redirect("/")          # 已登录就别再看登录页
-                got = read_static(UI_DIR, "login.html")
+                    return self._redirect("/")          # 已登录就别再看登录/注册页
+                got = read_static(UI_DIR, public_pages[path])
                 if not got:
-                    return self._send(500, b"login.html missing", "text/plain; charset=utf-8")
+                    return self._send(500, b"page missing", "text/plain; charset=utf-8")
                 return self._send_static(got, "no-store")
             if path in ("/ui", "/ui/") or path.startswith("/ui/"):
                 # 兼容带 /ui/ 前缀的写法：重定向到根路径下的同名页面
@@ -765,7 +897,12 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/login_events":
                 return self._json({"events": store.list_login_events(limit(30))})
             if path == "/api/users":
-                return self._json({"users": store.list_users()})
+                status = params.get("status") or None
+                if status not in (None, "active", "pending", "rejected"):
+                    return self._json({"error": "status 只能是 active/pending/rejected"}, 400)
+                return self._json({"users": store.list_users(status=status)})
+            if path == "/api/account_requests":
+                return self._json({"requests": store.list_account_requests("pending")})
             if path == "/api/sessions":
                 return self._json(store.count_sessions())
             if path == "/api/stats":
@@ -785,11 +922,11 @@ class Handler(BaseHTTPRequestHandler):
                     status=params.get("status") or None,
                     category=params.get("category") or None,
                     limit=limit(50, 200), owner_id=ticket_scope(user), source=params.get("source"))
-                return self._json({"tickets": [ticket_response(ticket) for ticket in tickets]})
+                return self._json({"tickets": [ticket_response(ticket, user) for ticket in tickets]})
             m = re.fullmatch(r"/api/tickets/([\w\-]+)", path)
             if m:
                 t = store.get_ticket(m.group(1).upper(), owner_id=ticket_scope(user))
-                return self._json(ticket_response(t) if t else {"error": "工单不存在"}, 200 if t else 404)
+                return self._json(ticket_response(t, user) if t else {"error": "工单不存在"}, 200 if t else 404)
             if path == "/api/traces":
                 return self._json({"traces": store.list_traces(limit(50))})
             if path == "/api/metrics":
@@ -836,12 +973,34 @@ class Handler(BaseHTTPRequestHandler):
                 auth.logout(auth.cookie_token(self.headers.get("Cookie", "")))
                 return self._json({"ok": True}, 200, extra=self._session_cookie("", max_age=0))
 
+            # ---------- 公开接口：注册 / 忘记密码 ----------
+            if path in ("/api/register", "/api/password/forgot"):
+                body = self._read_body(path)
+                if path == "/api/register":
+                    return self._json(api_register(body, self._client_ip()))
+                return self._json(api_forgot_password(body, self._client_ip()))
+
             # ---------- 其余接口都要登录 ----------
             user = self._user()
             if not user:
                 return self._json({"error": "未登录或登录已过期，请重新登录", "跳转": "/login.html"}, 401)
 
             body = self._read_body(path)
+            m = re.fullmatch(r"/api/users/([\w.\-]+)/(approve|reject|role)", path)
+            if m:
+                if not auth.can(user, "user.manage"):
+                    return self._json({"error": "需要管理员身份"}, 403)
+                uid, action = m.group(1), m.group(2)
+                if action == "approve":
+                    return self._json(api_approve_user(uid, body, user))
+                if action == "reject":
+                    return self._json(api_reject_user(uid))
+                return self._json(api_change_role(uid, body))
+            m = re.fullmatch(r"/api/account_requests/(\d+)/resolve", path)
+            if m:
+                if not auth.can(user, "user.manage"):
+                    return self._json({"error": "需要管理员身份"}, 403)
+                return self._json(api_resolve_request(int(m.group(1)), body, user))
             if path == "/api/chat":
                 result = api_chat(body, user)
                 return self._json(result, 400 if result.get("error") else 200)
@@ -851,12 +1010,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(api_create_ticket(body, user))
             m = re.fullmatch(r"/api/tickets/([\w\-]+)/status", path)
             if m:
-                # 推进工单只能由管理员做（前端隐藏按钮只是礼貌，拦截在这里）
-                if not auth.can(user, "ticket.advance"):
-                    return self._json({"error": f"当前身份（{user['role']}）不能修改工单状态，请用受理台账号登录"}, 403)
+                # 状态流转的权限边界：管理员可派单/取消/完工，维修工只能完工
+                if not (auth.can(user, "ticket.advance") or auth.can(user, "ticket.complete")):
+                    return self._json({"error": f"当前身份（{user['role']}）不能修改工单状态，请用受理台或维修账号操作"}, 403)
                 st = read_text(body, "status", 10)
                 if st not in store.TICKET_TRANSITIONS:
                     return self._json({"error": "status 只能是 已受理/派单中/已完工/已取消"}, 400)
+                if not auth.can(user, "ticket.advance") and st != "已完工":
+                    return self._json({"error": "维修工只能把派单中的工单标记为已完工"}, 403)
                 result = store.update_ticket_status(m.group(1).upper(), st, read_text(body, "note", 300))
                 return self._json(result, result.pop("http_status", 200))
             if path == "/api/eval":

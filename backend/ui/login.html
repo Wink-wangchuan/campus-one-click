@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>登录 · 校园办事通</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='11' fill='%231f7a63'/%3E%3Cpath d='M10 21h6.2l2.6-7 4.2 13 2.4-6H30' stroke='white' stroke-width='2.4' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="icon" type="image/svg+xml" href="/assets/campus-mark.svg">
 <link rel="stylesheet" href="assets/ui.css">
 <script>
 /* 主题在首屏前应用，避免深色用户看到闪白 */
@@ -22,44 +22,70 @@
 <a class="skip" href="#loginMain">跳到登录表单</a>
 
 <div class="login">
-  <header class="login-top">
-    <a class="brand" href="/" aria-label="校园办事通">
-      <span class="brand-mark" id="brandMark"></span>
-      <span><span class="brand-name">校园办事通</span><span class="brand-sub">CAMPUS DESK</span></span>
-    </a>
-    <button class="iconbtn" type="button" data-theme-btn aria-label="切换外观"></button>
-  </header>
-
-  <main class="login-card glass" id="loginMain">
+  <section class="login-hero">
     <div class="login-brand">
-      <span class="brand-mark" id="brandMarkBig"></span>
-      <h1>校园办事通</h1>
-      <p>能看 · 能算 · 能办的校园事务智能体</p>
+      <span class="brand-mark" id="brandMark"></span>
+      <span>
+        <b>校园办事通</b>
+        <small>Campus Service</small>
+      </span>
     </div>
 
-    <form id="loginForm" autocomplete="on" novalidate>
-      <div class="field">
-        <label for="uid">账号</label>
-        <input id="uid" name="user_id" type="text" inputmode="text"
-               autocomplete="username" placeholder="学号 / 工号" required>
+    <div class="login-hero-main">
+      <p class="login-eyebrow">Campus Service Console</p>
+      <h1>一个入口，<br><em>办完校园里的事</em></h1>
+      <p>问政策、报修设施、跟进工单、核对资助资格。多个智能体分工协作，回答带出处，办理过程可追溯。</p>
+      <div class="login-visual" aria-hidden="true">
+        <i></i><i class="warm"></i><i class="hot"></i><i></i><i></i><i class="warm"></i>
+        <i class="hot"></i><i class="hot"></i><i class="warm"></i><i></i><i class="warm"></i><i></i>
+        <i></i><i class="warm"></i><i></i><i class="hot"></i><i></i><i></i>
       </div>
-      <div class="field">
-        <label for="pwd">密码</label>
-        <input id="pwd" name="password" type="password"
-               autocomplete="current-password" placeholder="请输入密码" required>
-      </div>
-      <p class="form-error" id="loginError" role="alert" aria-live="polite"></p>
-      <button class="btn primary lg block" id="loginBtn" type="submit">登录</button>
-    </form>
+    </div>
 
-    <p class="login-note">
-      账号由学校统一分配。资助资格判定为预判，最终以学校官方认定为准。
-    </p>
+    <div class="login-features">
+      <div><b>政策问答</b><span>知识库检索，回答带出处</span></div>
+      <div><b>设施报修</b><span>拍照识别，自动分级派单</span></div>
+      <div><b>资格判定</b><span>条件逐条核对，结果可复核</span></div>
+    </div>
+  </section>
+
+  <main class="login-panel" id="loginMain">
+    <button class="iconbtn login-theme" type="button" data-theme-btn aria-label="切换外观"></button>
+
+    <div class="login-box">
+      <p class="eyebrow">Account</p>
+      <h2>登录校园服务</h2>
+      <p class="sub">使用学号或工号登录。首次登录请联系管理员开通账号。</p>
+
+      <div class="login-tabs" role="tablist" aria-label="登录方式">
+        <button type="button" class="on" role="tab" aria-selected="true">账号登录</button>
+        <button type="button" role="tab" aria-selected="false" disabled title="暂未开放">统一身份认证</button>
+      </div>
+
+      <form id="loginForm" autocomplete="on" novalidate>
+        <div class="field">
+          <label for="uid">账号</label>
+          <input id="uid" name="user_id" type="text" inputmode="text"
+                 autocomplete="username" placeholder="学号 / 工号" required>
+        </div>
+        <div class="field">
+          <label for="pwd">密码</label>
+          <input id="pwd" name="password" type="password"
+                 autocomplete="current-password" placeholder="请输入密码" required>
+        </div>
+        <p class="form-error" id="loginError" role="alert" aria-live="polite"></p>
+        <button class="btn primary lg block" id="loginBtn" type="submit">登录</button>
+      </form>
+
+      <div class="login-links">
+        <a href="/register.html">注册账号</a>
+        <span class="sep">·</span>
+        <a href="/forgot.html">忘记密码</a>
+      </div>
+      <p class="login-note">注册后需管理员审批并分配角色，通过后即可登录。</p>
+      <p class="login-foot">华为 ICT 大赛创新赛 · 赛题 2 · 校园事务智能体</p>
+    </div>
   </main>
-
-  <footer class="login-foot">
-    华为 ICT 大赛创新赛 · 赛题 2 · 校园事务智能体
-  </footer>
 </div>
 
 <script src="assets/ui.js"></script>
@@ -72,7 +98,6 @@
     btn.addEventListener('click', M.cycleTheme);
   });
   document.getElementById('brandMark').innerHTML = M.brandMark();
-  document.getElementById('brandMarkBig').innerHTML = M.brandMark();
 
   var form = document.getElementById('loginForm');
   var uid = document.getElementById('uid');
@@ -82,8 +107,9 @@
 
   function safeNext() {
     var next = new URLSearchParams(location.search).get('next') || '/';
-    if (next.charAt(0) !== '/' || next.charAt(1) === '/') return '/';
-    return next;
+    if (!next.startsWith('/')) return '/';
+    var destination = new URL(next, location.origin);
+    return destination.origin === location.origin ? destination.pathname + destination.search + destination.hash : '/';
   }
 
   form.addEventListener('submit', async function (e) {

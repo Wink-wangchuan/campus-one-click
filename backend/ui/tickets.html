@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>工单 · 校园办事通</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='11' fill='%231f7a63'/%3E%3Cpath d='M10 21h6.2l2.6-7 4.2 13 2.4-6H30' stroke='white' stroke-width='2.4' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="icon" type="image/svg+xml" href="/assets/campus-mark.svg">
 <link rel="stylesheet" href="assets/ui.css">
 <script>(function(){try{var m=localStorage.getItem('mist-theme')||'auto';var d=window.matchMedia('(prefers-color-scheme: dark)').matches;document.documentElement.setAttribute('data-theme',m==='auto'?(d?'dark':'light'):m);}catch(e){}})();</script>
 </head>
@@ -16,13 +16,8 @@
   <div class="wrap">
     <section class="pagehead">
       <div>
-        <p class="eyebrow">Tickets</p>
         <h1>报修工单</h1>
-        <p class="lede">看受理、派单、完工进度。学生账号只读；管理员可以推进状态并留下处理备注。</p>
-      </div>
-      <div class="head-actions">
-        <span class="badge plain" id="countBadge">—</span>
-        <button class="btn small" id="refreshBtn" type="button">刷新</button>
+        <p class="lede">查看报修进度、现场照片与处理记录。</p>
       </div>
     </section>
 
@@ -30,20 +25,23 @@
       <header class="panel-head">
         <h2>工单列表</h2>
         <div class="head-actions">
-          <div class="chips" id="statusChips"></div>
-          <select id="categorySel" style="width:auto;min-width:110px;height:32px" aria-label="按类型筛选">
-            <option value="">全部类型</option>
-            <option>水电</option><option>网络</option><option>空调</option>
-            <option>门锁</option><option>家具</option><option>其他</option>
-          </select>
+          <span class="hint" id="countBadge" role="status"></span>
+          <button class="btn small" id="refreshBtn" type="button">刷新</button>
         </div>
       </header>
+      <div class="filter-toolbar">
+        <div class="chips filter-chips" id="statusChips" role="group" aria-label="按状态筛选"></div>
+        <select id="categorySel" aria-label="按类型筛选">
+          <option value="">全部类型</option>
+          <option>水电</option><option>网络</option><option>空调</option>
+          <option>门锁</option><option>家具</option><option>其他</option>
+        </select>
+      </div>
       <div class="panel-body tight" id="listBox"><div class="skel skel-line"></div></div>
     </section>
   </div>
 </main>
 
-<nav id="dock"></nav>
 <div id="toastHost" class="toast-host"></div>
 
 <script src="assets/ui.js"></script>
@@ -56,18 +54,22 @@
   var category = '';
   var listBox = document.getElementById('listBox');
   var countBadge = document.getElementById('countBadge');
+  var pendingList = null;
 
   function renderChips() {
     var options = ['全部', '已受理', '派单中', '已完工', '已取消'];
     document.getElementById('statusChips').innerHTML = options.map(function (s) {
       var value = s === '全部' ? '' : s;
       return '<button class="chip sm' + (status === value ? ' on' : '') + '" type="button" data-status="' +
-        M.esc(value) + '">' + s + '</button>';
+        M.esc(value) + '" aria-pressed="' + (status === value) + '">' + s + '</button>';
     }).join('');
     Array.prototype.forEach.call(document.querySelectorAll('[data-status]'), function (b) {
       b.addEventListener('click', function () {
         status = b.getAttribute('data-status');
-        renderChips();
+        document.querySelectorAll('[data-status]').forEach(function (button) {
+          button.classList.toggle('on', button === b);
+          button.setAttribute('aria-pressed', button === b);
+        });
         load();
       });
     });
@@ -83,12 +85,18 @@
   }
 
   async function load() {
-    listBox.innerHTML = '<div class="skel skel-line"></div><div class="skel skel-line"></div>';
+    if (pendingList) pendingList.abort();
+    var request = new AbortController();
+    pendingList = request;
+    countBadge.textContent = '加载中…';
+    listBox.setAttribute('aria-busy', 'true');
+    M.skeleton(listBox, 3);
     var query = '/api/tickets?limit=100';
     if (status) query += '&status=' + encodeURIComponent(status);
     if (category) query += '&category=' + encodeURIComponent(category);
     try {
-      var data = await M.api(query);
+      var data = await M.api(query, { signal: request.signal });
+      if (pendingList !== request) return;
       var list = (data && data.tickets) || [];
       countBadge.textContent = '共 ' + list.length + ' 张';
       if (!list.length) {
@@ -102,7 +110,14 @@
         });
       });
     } catch (err) {
+      if (request.signal.aborted) return;
+      countBadge.textContent = '读取失败';
       listBox.innerHTML = '<div class="banner bad">' + M.esc(M.errorText(err)) + '</div>';
+    } finally {
+      if (pendingList === request) {
+        pendingList = null;
+        listBox.removeAttribute('aria-busy');
+      }
     }
   }
 
@@ -137,12 +152,26 @@
           (e.note ? ' · ' + M.esc(e.note) : '') + '</div></div>';
       }).join('') + '</div></div>';
 
-    if (user.role === '管理员' && t.next_statuses && t.next_statuses.length) {
-      html += '<div class="result-card"><div class="rt"><b>推进状态</b></div>' +
-        '<div class="chips">' + t.next_statuses.map(function (s) {
-          return '<button class="btn small" type="button" data-advance="' + M.esc(s) + '">' + M.esc(s) + '</button>';
-        }).join('') + '</div><div class="note">推进时会记一条流转记录，可填写处理备注。</div></div>';
-    } else if (user.role !== '管理员') {
+    var nexts = (t.next_statuses || []).slice();
+    var canAdvance = user.role === '管理员';
+    var canComplete = user.role === '维修工';
+    if (canComplete) {
+      nexts = nexts.filter(function (s) { return s === '已完工'; });
+    }
+    if ((canAdvance || canComplete) && nexts.length) {
+      html += '<div class="result-card"><div class="rt"><b>' + (canAdvance ? '推进状态' : '维修处理') + '</b></div>' +
+        '<div class="chips">' + nexts.map(function (s) {
+          var label = (canComplete && s === '已完工') ? '完成维修' : s;
+          return '<button class="btn small' + (s === '已完工' ? ' primary' : '') +
+            '" type="button" data-advance="' + M.esc(s) + '">' + M.esc(label) + '</button>';
+        }).join('') + '</div><div class="note">' +
+        (canAdvance ? '推进时会记一条流转记录，可填写处理备注。' : '确认已处理完毕后完成工单，处理备注会写入流转记录。') +
+        '</div></div>';
+    } else if (user.role === '教师') {
+      html += '<div class="note">教师账号可查看全校工单进度，联系方式已隐藏；如需修改状态请联系后勤受理台。</div>';
+    } else if (user.role === '维修工') {
+      html += '<div class="note">这张工单当前不在待维修状态，暂时没有可执行的操作。</div>';
+    } else {
       html += '<div class="note">当前是学生账号，工单只读；如需改状态请联系后勤受理台。</div>';
     }
     html += '</div>';
@@ -156,12 +185,15 @@
       var drawer = M.openDrawer(t.ticket_id, detailHtml(t));
       Array.prototype.forEach.call(drawer.node.querySelectorAll('[data-advance]'), function (btn) {
         btn.addEventListener('click', async function () {
+          if (drawer.node.querySelector('[data-advance]:disabled')) return;
+          btn.focus();
           var next = btn.getAttribute('data-advance');
+          var worker = user.role === '维修工';
           var note = await M.confirm({
-            title: '推进到「' + next + '」',
-            body: '给这张工单留一条处理备注（可留空）。',
-            okText: '确认推进',
-            input: { label: '处理备注', placeholder: '例如：已安排电工上门', max: 300 }
+            title: worker ? '完成维修' : '推进到「' + next + '」',
+            body: worker ? '确认现场已处理完毕？可以留一条维修备注。' : '给这张工单留一条处理备注（可留空）。',
+            okText: worker ? '确认完成' : '确认推进',
+            input: { label: '处理备注', placeholder: worker ? '例如：已更换水龙头，试水正常' : '例如：已安排电工上门', max: 300 }
           });
           if (note === null) return;
           btn.disabled = true;
@@ -188,6 +220,13 @@
   (async function () {
     user = await M.boot('tickets');
     if (!user) return;
+    var lede = document.querySelector('.pagehead .lede');
+    if (user.role === '教师' && lede) {
+      lede.textContent = '查看全校报修工单的处理进度；联系方式仅对受理台与维修工可见。';
+    } else if (user.role === '维修工' && lede) {
+      lede.textContent = '查看待维修工单，处理完成后点「完成维修」并留下处理备注。';
+      status = '派单中';
+    }
     renderChips();
     document.getElementById('categorySel').addEventListener('change', function (e) {
       category = e.target.value;
@@ -195,7 +234,8 @@
     });
     document.getElementById('refreshBtn').addEventListener('click', load);
     await load();
-    var wanted = new URLSearchParams(location.search).get('ticket');
+    var query = new URLSearchParams(location.search);
+    var wanted = query.get('ticket') || query.get('id');
     if (wanted) openTicket(wanted);
   })();
 })();
