@@ -44,16 +44,15 @@
         z-index: 1;
       }
       .boot-mark {
-        width: 58px;
-        height: 58px;
-        border-radius: 16px;
-        display: grid;
-        place-items: center;
-        font-size: 26px;
-        font-weight: 700;
-        color: #ffffff;
-        background: #2563eb;
-        box-shadow: 0 10px 26px rgba(37, 99, 235, 0.18);
+        width: 64px;
+        height: 64px;
+        border-radius: 18px;
+        display: block;
+        padding: 7px;
+        background: #ffffff;
+        border: 1px solid rgba(15, 23, 42, 0.08);
+        object-fit: contain;
+        box-shadow: 0 10px 26px rgba(15, 23, 42, 0.08);
       }
       .boot-name {
         font-size: 20px;
@@ -112,7 +111,7 @@
   <body>
     <div id="app">
       <div id="boot-tip">
-        <div class="boot-mark">办</div>
+        <img class="boot-mark" src="/logo.png" alt="校园办事通" />
         <div class="boot-name">校园办事通</div>
         <div class="boot-tagline">ONE · CLICK · CAMPUS</div>
         <div class="boot-dots"><i></i><i></i><i></i></div>
