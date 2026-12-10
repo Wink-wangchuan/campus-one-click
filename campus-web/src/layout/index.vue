@@ -422,7 +422,6 @@ onBeforeUnmount(() => {
 
 .menu :deep(.el-menu-item.is-active) {
   background: var(--accent-soft);
-  box-shadow: inset 2px 0 0 var(--role-accent);
   color: var(--accent);
 }
 

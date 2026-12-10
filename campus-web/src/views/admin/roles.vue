@@ -130,14 +130,6 @@ function cellClass(value) {
   overflow: hidden;
 }
 
-.role-tile::before {
-  content: '';
-  position: absolute;
-  inset: 0 0 auto 0;
-  height: 2px;
-  background: var(--role-accent);
-}
-
 .tile-head {
   display: flex;
   align-items: center;
