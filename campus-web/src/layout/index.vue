@@ -64,7 +64,10 @@
           <div class="clock">{{ today }}</div>
           <el-dropdown trigger="click" @command="onCommand">
             <div class="user-chip">
-              <span class="avatar">{{ (user.name || '用').slice(0, 1) }}</span>
+              <span class="avatar">
+                <img v-if="user.avatar" :src="user.avatar" class="avatar-img" alt="" />
+                <template v-else>{{ (user.name || '用').slice(0, 1) }}</template>
+              </span>
               <div class="user-meta">
                 <strong>{{ user.name }}</strong>
                 <span>{{ role }}</span>
@@ -539,6 +542,14 @@ onBeforeUnmount(() => {
   font-size: 14px;
   color: #ffffff;
   background: var(--role-accent);
+  overflow: hidden;
+}
+
+.avatar-img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
 }
 
 .user-meta {

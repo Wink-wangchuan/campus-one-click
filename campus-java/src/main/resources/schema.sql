@@ -11,7 +11,8 @@ CREATE TABLE IF NOT EXISTS sys_user (
     status        TEXT NOT NULL DEFAULT 'pending',   -- pending / active / rejected
     reject_reason TEXT NOT NULL DEFAULT '',
     created_at    TEXT NOT NULL,
-    last_login_at TEXT NOT NULL DEFAULT ''
+    last_login_at TEXT NOT NULL DEFAULT '',
+    avatar        TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS account_request (

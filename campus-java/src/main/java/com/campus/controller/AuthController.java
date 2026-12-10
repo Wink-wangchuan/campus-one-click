@@ -58,7 +58,7 @@ public class AuthController {
         data.put("user", dbUser != null
                 ? UserVO.from(dbUser)
                 : new UserVO(user.username(), user.name(), user.dept(), user.role(),
-                        "active", "", "", ""));
+                        "active", "", "", "", ""));
         data.put("permissions", user.permissions());
         return Result.success(data);
     }

@@ -34,4 +34,7 @@ public class SysUser {
     private String createdAt;
 
     private String lastLoginAt;
+
+    /** 头像：256×256 JPEG 的 data URL，空串表示使用姓名首字 */
+    private String avatar;
 }

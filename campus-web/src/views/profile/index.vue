@@ -9,7 +9,30 @@
 
     <div class="profile-grid" :style="{ '--role-accent': access.accent }">
       <section class="card profile-card">
-        <div class="avatar-xl">{{ initial }}</div>
+        <div class="avatar-box">
+          <img v-if="profile.avatar" :src="profile.avatar" class="avatar-xl avatar-img" alt="头像" />
+          <div v-else class="avatar-xl">{{ initial }}</div>
+          <button class="avatar-edit" :disabled="uploading" @click="pickAvatar">
+            <el-icon><Camera /></el-icon>
+          </button>
+          <input
+            ref="avatarInput"
+            type="file"
+            accept="image/png,image/jpeg"
+            class="avatar-input"
+            @change="onAvatar"
+          />
+        </div>
+        <el-button
+          v-if="profile.avatar"
+          text
+          type="primary"
+          size="small"
+          class="remove-avatar"
+          @click="removeAvatarImage"
+        >
+          移除头像
+        </el-button>
         <h2>{{ profile.name || '校园用户' }}</h2>
         <p class="username">@{{ profile.username }}</p>
         <span class="tag cyan">{{ profile.role }}</span>
@@ -102,7 +125,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { changePassword, me } from '@/api'
+import { changePassword, me, removeAvatar, uploadAvatar } from '@/api'
 import { useUserStore } from '@/store/user'
 import { setUser } from '@/utils/auth'
 import { ROLE_ACCESS } from '@/constants/access'
@@ -124,6 +147,8 @@ const statusText = computed(() => {
 
 const formRef = ref()
 const saving = ref(false)
+const uploading = ref(false)
+const avatarInput = ref()
 const form = ref({ oldPassword: '', newPassword: '', confirm: '' })
 
 const rules = {
@@ -155,6 +180,63 @@ async function load() {
   } catch {
     // 使用本地登录信息兜底
   }
+}
+
+function applyUser(updated) {
+  if (!updated) return
+  profile.value = updated
+  userStore.user = updated
+  setUser(updated)
+}
+
+function pickAvatar() {
+  avatarInput.value?.click()
+}
+
+async function onAvatar(event) {
+  const file = event.target.files?.[0]
+  if (!file) return
+  if (!['image/png', 'image/jpeg'].includes(file.type)) {
+    ElMessage.warning('请选择 JPG 或 PNG 图片')
+    event.target.value = ''
+    return
+  }
+  if (file.size > 5 * 1024 * 1024) {
+    ElMessage.warning('头像图片请小于 5 MB')
+    event.target.value = ''
+    return
+  }
+  uploading.value = true
+  try {
+    const dataUrl = await readAsDataUrl(file)
+    const updated = await uploadAvatar({ dataB64: dataUrl })
+    applyUser(updated)
+    ElMessage.success('头像已更新')
+  } catch {
+    // 拦截器已提示
+  } finally {
+    uploading.value = false
+    event.target.value = ''
+  }
+}
+
+async function removeAvatarImage() {
+  try {
+    const updated = await removeAvatar()
+    applyUser(updated)
+    ElMessage.success('头像已移除')
+  } catch {
+    // 拦截器已提示
+  }
+}
+
+function readAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result || ''))
+    reader.onerror = reject
+    reader.readAsDataURL(file)
+  })
 }
 
 function submitPassword() {
@@ -201,6 +283,13 @@ onMounted(load)
   padding: 28px 22px;
 }
 
+.avatar-box {
+  position: relative;
+  width: 84px;
+  height: 84px;
+  flex-shrink: 0;
+}
+
 .avatar-xl {
   width: 84px;
   height: 84px;
@@ -212,6 +301,46 @@ onMounted(load)
   color: #ffffff;
   background: var(--role-accent);
   box-shadow: 0 12px 28px rgba(15, 23, 42, 0.12);
+  overflow: hidden;
+}
+
+.avatar-img {
+  display: block;
+  object-fit: cover;
+}
+
+.avatar-edit {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  border: 3px solid #ffffff;
+  background: var(--role-accent);
+  color: #ffffff;
+  font-size: 13px;
+  cursor: pointer;
+  transition: transform 0.15s ease, opacity 0.15s ease;
+}
+
+.avatar-edit:hover {
+  transform: scale(1.06);
+}
+
+.avatar-edit:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.avatar-input {
+  display: none;
+}
+
+.remove-avatar {
+  margin-top: 2px;
 }
 
 .profile-card h2 {
