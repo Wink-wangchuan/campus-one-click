@@ -1,10 +1,10 @@
 /* =====================================================================
-   ui_check.mjs —— Mist 前端交付前自检（node 零依赖，只读不改）
+   ui_check.mjs —— LabWise 前端交付前自检（node 零依赖，只读不改）
    ---------------------------------------------------------------------
    检查的是"页面会不会一打开就坏"和"有没有把旧约定带回来"：
      1) 每页脚本语法能过（一处语法错 = 整页按钮全死）
      2) 不引外网 CDN、不用阻塞式 alert/confirm
-     3) 新设计系统的骨架齐全（顶栏/Dock/ui.css/ui.js）
+     3) 新设计系统的骨架齐全（顶栏挂载点 / ui.css / ui.js / 侧栏外壳）
      4) 旧版前端痕迹不得残留（base.css / app.js / renderShell）
    用法：node backend/tools/ui_check.mjs backend/ui
    ===================================================================== */
@@ -55,7 +55,6 @@ for (const f of pages) {
   if (!fs.existsSync(path.join(uiDir, f))) { check(false, f + ' 存在', '文件缺失'); continue; }
   const html = commonChecks(f);
   check(/id="topbar"/.test(html), f + ' 有顶栏挂载点');
-  check(/id="dock"/.test(html), f + ' 有移动端 Dock 挂载点');
   check(/M\.boot\(\s*['"][a-z]+['"]\s*\)/.test(html), f + ' 调用 M.boot 初始化身份');
 }
 
@@ -68,10 +67,25 @@ for (const f of pages) {
     check(/id="uid"/.test(html) && /id="pwd"/.test(html) && /type="password"/.test(html),
           login + ' 有账号与密码输入框');
     check(/\/api\/login/.test(html), login + ' 调用登录接口');
+    check(/register\.html/.test(html) && /forgot\.html/.test(html),
+          login + ' 有注册与忘记密码入口');
     const noTheme = html.split('\n').filter(l => !/mist-theme|THEME_KEY/.test(l)).join('\n');
     check(!/localStorage\s*\.|sessionStorage\s*\./.test(noTheme), login + ' 前端不存身份或密码',
           '（只允许 localStorage 存主题偏好 mist-theme）');
   }
+}
+
+// ---------- 2.5 注册 / 找回密码 ----------
+for (const f of ['register.html', 'forgot.html']) {
+  if (!fs.existsSync(path.join(uiDir, f))) { check(false, f + ' 存在', '文件缺失'); continue; }
+  const html = commonChecks(f);
+  check(/class="login-hero"/.test(html) && /class="login-panel"/.test(html),
+        f + ' 使用登录页分栏布局');
+  check(/id="uid"/.test(html), f + ' 有账号输入框');
+  const api = f === 'register.html' ? /\/api\/register/ : /\/api\/password\/forgot/;
+  check(api.test(html), f + ' 调用对应接口');
+  const noTheme = html.split('\n').filter(l => !/mist-theme|THEME_KEY/.test(l)).join('\n');
+  check(!/localStorage\s*\.|sessionStorage\s*\./.test(noTheme), f + ' 前端不存身份或密码');
 }
 
 // ---------- 3. 公共资源 ----------
@@ -94,11 +108,14 @@ try {
   check(/\[data-theme="dark"\]/.test(css), 'ui.css 有深色主题');
   check(!/transition\s*:\s*all/.test(css), 'ui.css 没有 transition: all');
   check(/focus-visible/.test(css), 'ui.css 有键盘焦点样式');
-  check(/scrollbar-width:\s*none/.test(css), '滚动条隐藏但保留滚动');
+  check(/\.table-scroll\s*\{[^}]*overflow:\s*auto/.test(css), '宽表格可在自身容器滚动');
+  check(/\.sidebar\s*\{/.test(css) && /\.layout-root\s*\{/.test(css), 'ui.css 有侧栏外壳布局');
+  check(/--nav:\s*#16233a/.test(css), 'ui.css 使用 LabWise 导航色令牌');
 } catch (e) { check(false, 'ui.css 可读取', e.message); }
 
 check(/window\.Mist\s*=/.test(jsText), 'ui.js 暴露 Mist 命名空间');
 check(/function boot\(/.test(jsText), 'ui.js 提供 boot 初始化');
+check(/function buildShell\(/.test(jsText) && /sidebar/.test(jsText), 'ui.js 负责搭建侧栏外壳');
 check(!/(^|[^\w.])(alert|confirm)\s*\(/.test(jsText), 'ui.js 未使用阻塞式弹窗');
 
 console.log('\n总计：通过 ' + pass + ' 项，失败 ' + fail + ' 项');

@@ -17,7 +17,7 @@ config.py —— 全局配置
 import os
 
 # ---------- 项目基本信息 ----------
-PROJECT_NAME = "校园办事通 · 能看能算能办的校园事务智能体"
+PROJECT_NAME = "校园办事通 · 一句话办事的校园事务智能体"
 VERSION = "1.0.0"
 
 # 项目根目录（本文件所在目录）；所有数据文件都放在它下面的 data/ 里
@@ -77,11 +77,30 @@ def _key_source(env_name: str, value: str) -> str:
     return "加密保险箱" if value else "未配置"
 
 
-# OpenAI 兼容接口配置。华为云 MaaS / DeepSeek / 本地 vLLM 都是这个协议，
-# 只要改 base_url 和 model 就能换模型——这一点和 AgentArts"自定义接入模型"是一致的。
-OPENAI_BASE_URL = os.environ.get("OPENAI_BASE_URL", "https://api.deepseek.com/v1")
-OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY") or _secret_from_keybox("OPENAI_API_KEY")
-OPENAI_MODEL = os.environ.get("OPENAI_MODEL", "deepseek-chat")
+# OpenAI 兼容接口配置。默认接入华为云 ModelArts MaaS（盘古 openPangu），
+# 也支持 MaaS 上的 DeepSeek/GLM、MiniMax、本地 vLLM —— 改 base_url 和 model 就能换模型，
+# 这一点和 AgentArts"自定义接入模型"是一致的。
+OPENAI_BASE_URL = os.environ.get("OPENAI_BASE_URL", "https://api.modelarts-maas.com/v2")
+
+
+def _text_api_key() -> str:
+    """
+    取文本模型密钥：环境变量优先；没配就按接入方选择保险箱里的条目。
+
+    · MaaS（modelarts-maas.com）用 MAAS_API_KEY —— 它和某些 Coding 套餐的
+      OPENAI_API_KEY 不是同一种凭据，混用会被 MaaS 以 401/81003 拒绝；
+    · 其他 OpenAI 兼容服务仍用 OPENAI_API_KEY。
+    """
+    env_value = os.environ.get("OPENAI_API_KEY")
+    if env_value:
+        return env_value
+    if "modelarts-maas" in OPENAI_BASE_URL:
+        return _secret_from_keybox("MAAS_API_KEY") or _secret_from_keybox("OPENAI_API_KEY")
+    return _secret_from_keybox("OPENAI_API_KEY")
+
+
+OPENAI_API_KEY = _text_api_key()
+OPENAI_MODEL = os.environ.get("OPENAI_MODEL", "openpangu-2.0-flash")
 LLM_TEMPERATURE = 0.2      # 办事问答场景要稳，温度调低
 LLM_MAX_TOKENS = 600       # 回答长度上限
 

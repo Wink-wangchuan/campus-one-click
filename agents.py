@@ -47,7 +47,8 @@ class SubAgent:
     handled: int = 0          # 处理过的请求数（观测用）
 
     def handle(self, question: str, tracer: Tracer, contact: str = "",
-               image_path: str = "", profile: dict = None, repair: dict = None) -> dict:
+               image_path: str = "", profile: dict = None, repair: dict = None,
+               no_ticket: bool = False) -> dict:
         """
         让这个子智能体处理一次提问：跑它自己的工作流。
         参数 image_path / profile 是可选的：
@@ -63,6 +64,8 @@ class SubAgent:
             "image_path": image_path or "",
             "profile": profile or None,
             "repair": repair,
+            # Java 业务网关会带上 no_ticket：对话只答疑，建单统一走报修页
+            "no_ticket": bool(no_ticket),
         }
         self.workflow.run(state, tracer)
         self.handled += 1
@@ -81,15 +84,15 @@ def sub_agent_manifest() -> list:
     """
     return [
         {"key": "academic", "name": "教务助手", "categories": ["教务"],
-         "description": "选课、退课、考试、成绩、学籍、毕业审核"},
+         "description": "在读证明、成绩单、档案借阅、缓考与学籍"},
         {"key": "student_affairs", "name": "学工助手", "categories": ["学工"],
-         "description": "奖学金、助学金、助学贷款、请假、社团、心理支持"},
+         "description": "请假销假、奖助学金、困难认定、心理支持"},
         {"key": "logistics", "name": "后勤助手", "categories": ["后勤", "图书馆", "校园卡"],
-         "description": "宿舍报修、食堂、图书馆、校园卡、网络"},
-        {"key": "intake", "name": "受理助手", "categories": ["后勤"],
-         "description": "看照片判故障类型与紧急度，先给自助方案再建单；不确定就先问人"},
-        {"key": "decision", "name": "决策助手", "categories": ["学工", "教务"],
-         "description": "资助与办事资格判定：能申请哪些、差什么、要什么材料"},
+         "description": "场地预约、宿舍调换、校园卡、图书馆、诉求建议"},
+        {"key": "intake", "name": "材料助手", "categories": ["后勤"],
+         "description": "材料照片核验：学生证、身份证、成绩单是否清晰可读"},
+        {"key": "decision", "name": "办事向导", "categories": ["学工", "教务"],
+         "description": "根据个人情况推荐可办事项、材料清单与办理顺序"},
     ]
 
 
@@ -102,34 +105,32 @@ def build_sub_agents() -> dict:
     return {
         "academic": SubAgent(
             name="academic", display="教务助手", categories=["教务"],
-            persona=common + "你负责教务相关事务：选课、退课、考试、成绩、学籍、毕业审核。",
+            persona=common + "你负责教务相关事务：在读证明、成绩单、档案借阅、缓考、学籍异动与毕业审核。",
             workflow=build_workflow(),
         ),
         "student_affairs": SubAgent(
             name="student_affairs", display="学工助手", categories=["学工"],
-            persona=common + "你负责学生事务：奖学金、助学金、助学贷款、请假、社团、心理支持。",
+            persona=common + "你负责学生事务：请假销假、奖助学金、家庭经济困难认定、心理支持、社团活动。",
             workflow=build_workflow(),
         ),
         "logistics": SubAgent(
             name="logistics", display="后勤助手", categories=["后勤", "图书馆", "校园卡"],
-            persona=common + "你负责后勤与生活服务：宿舍、报修、食堂、图书馆、校园卡、网络。"
-                              "如果用户要报修或查工单，你会调用相应工具帮他办理。",
+            persona=common + "你负责后勤与生活服务：场地预约、宿舍调换、校园卡、图书馆、校园诉求。"
+                              "回答时要说清楚办理入口、所需材料和办理时限。",
             workflow=build_workflow(),
         ),
-        # ↓↓↓ 以下两个是"能看 / 能算"新增的子智能体 ↓↓↓
+        # ↓↓↓ 以下两个是“材料核验 / 办事向导”子智能体 ↓↓↓
         "intake": SubAgent(
-            name="intake", display="受理助手", categories=["后勤"],
-            persona=common + "你负责受理设施故障：根据照片识别故障类型与紧急程度，"
-                              "先给自助解决办法，再帮用户提交报修工单并跟踪进度。"
-                              "识别不确定时必须先向用户确认，不要自行建单。",
+            name="intake", display="材料助手", categories=["后勤"],
+            persona=common + "你负责材料照片核验：判断学生证、身份证、成绩单等材料是否清晰可读，"
+                              "提醒用户补齐缺项。识别不确定时先向用户确认，不要臆测。",
             workflow=build_workflow(),
         ),
         "decision": SubAgent(
-            name="decision", display="决策助手", categories=["学工", "教务"],
-            persona=common + "你负责资助与办事资格判定：根据学生的年级、成绩、排名、"
-                              "困难认定等具体情况，判定能申请哪几项资助、还差什么条件、"
-                              "需要准备哪些材料、什么时候截止。每条结论都必须附政策出处，"
-                              "并说明最终以学校官方认定为准。",
+            name="decision", display="办事向导", categories=["学工", "教务"],
+            persona=common + "你负责办事向导：根据学生的年级、专业、困难认定、成绩等情况，"
+                              "推荐可以办理的事项、需要准备的材料和办理顺序。"
+                              "每条建议都要说明依据，并提醒最终以学校最新通知为准。",
             workflow=build_workflow(),
         ),
     }
@@ -175,7 +176,8 @@ class RouterAgent:
         return best_agent, f"知识库匹配度最高（{best_score:.2f}）"
 
     def answer(self, question: str, contact: str = "",
-               image_path: str = "", profile: dict = None, repair: dict = None) -> dict:
+               image_path: str = "", profile: dict = None, repair: dict = None,
+               no_ticket: bool = False) -> dict:
         """
         处理一次提问，返回结构化结果。整个过程的每一步都会写进 trace：
           trace_id / agent / branch / hit / tools / 耗时 / token / 成本 / spans
@@ -194,7 +196,8 @@ class RouterAgent:
 
         with tracer.span("子智能体处理", agent=agent.display):
             result = agent.handle(question, tracer, contact=contact,
-                                  image_path=image_path, profile=profile, repair=repair)
+                                  image_path=image_path, profile=profile, repair=repair,
+                                  no_ticket=no_ticket)
 
         tracer.branch = result.get("branch", "")
         tracer.hit = bool(result.get("hit"))

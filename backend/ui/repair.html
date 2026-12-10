@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>设施报修 · 校园办事通</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='11' fill='%231f7a63'/%3E%3Cpath d='M10 21h6.2l2.6-7 4.2 13 2.4-6H30' stroke='white' stroke-width='2.4' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="icon" type="image/svg+xml" href="/assets/campus-mark.svg">
 <link rel="stylesheet" href="assets/ui.css">
 <script>(function(){try{var m=localStorage.getItem('mist-theme')||'auto';var d=window.matchMedia('(prefers-color-scheme: dark)').matches;document.documentElement.setAttribute('data-theme',m==='auto'?(d?'dark':'light'):m);}catch(e){}})();</script>
 </head>
@@ -16,26 +16,19 @@
   <div class="wrap">
     <section class="pagehead">
       <div>
-        <p class="eyebrow">Repair</p>
         <h1>设施报修</h1>
-        <p class="lede">拍一张故障照片，或者直接描述位置和现象；能自助解决的我会先给方案，需要上门的会自动建单。</p>
+        <p class="lede">填写故障位置和现象。可附照片辅助判断，受理后可查询工单进度。</p>
       </div>
       <div class="head-actions">
         <span class="badge plain" id="visionBadge">视觉模型检测中</span>
       </div>
     </section>
 
-    <div class="grid-2">
-      <section class="glass panel">
+    <div class="workspace-grid">
+      <section class="glass panel workspace-primary">
         <header class="panel-head"><h2>受理单</h2><span class="hint">带 * 为必填</span></header>
         <div class="panel-body">
           <form id="repairForm" class="stack">
-            <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="选择故障照片">
-              <span class="icon" id="dzIcon"></span>
-              <b>点这里选一张故障照片</b>
-              <span>也可以把照片拖进这个区域 · PNG / JPG / WebP · ≤ 8MB</span>
-            </div>
-            <div id="preview"></div>
             <div class="form-grid">
               <div class="field">
                 <label for="location">位置 *</label>
@@ -57,29 +50,35 @@
                 <input id="contact" type="text" maxlength="100" placeholder="手机号或微信号（可选）">
               </div>
             </div>
-            <div class="head-actions">
+            <div class="stack-sm">
+              <button type="button" class="dropzone" id="dropzone">
+                <span class="icon" id="dzIcon" aria-hidden="true"></span>
+                <span><b>添加照片（选填）</b><span class="dropzone-help">点击或拖入 JPG、PNG、WebP，最大 8 MB</span></span>
+              </button>
+              <div id="preview"></div>
+            </div>
+            <div class="form-actions">
               <button class="btn primary" id="submitBtn" type="submit">提交报修</button>
               <button class="btn" id="resetBtn" type="button">清空</button>
-              <span class="note" id="submitState"></span>
+              <span class="note" id="submitState" role="status"></span>
             </div>
           </form>
         </div>
       </section>
 
-      <section class="glass panel">
+      <section class="glass panel linked-panel workspace-secondary" id="repairResult">
         <header class="panel-head"><h2>受理结果</h2><span class="hint" id="resultHint">提交后在这里显示</span></header>
-        <div class="panel-body" id="resultBox"></div>
+        <div class="panel-body" id="resultBox" aria-live="polite"></div>
       </section>
     </div>
 
-    <section class="glass panel" style="margin-top:18px">
+    <section class="glass panel next-panel">
       <header class="panel-head"><h2>最近拍照工单</h2><span class="hint">只显示当前账号可见范围</span></header>
       <div class="panel-body tight" id="recentBox"><div class="skel skel-line"></div></div>
     </section>
   </div>
 </main>
 
-<nav id="dock"></nav>
 <div id="toastHost" class="toast-host"></div>
 <input type="file" id="fileInput" accept="image/png,image/jpeg,image/webp" hidden>
 
@@ -91,6 +90,8 @@
   var user = null;
   var file = null;
   var lastUpload = null;
+  var uploadedDraft = null;
+  var textDraft = null;
   var busy = false;
   var dz = document.getElementById('dropzone');
   var fileInput = document.getElementById('fileInput');
@@ -100,27 +101,22 @@
   var submitState = document.getElementById('submitState');
 
   function steps() {
-    resultBox.innerHTML =
-      '<div class="stack-sm">' +
-      '<div class="result-card"><div class="rt"><b>1 · 拍照 + 填位置</b></div>' +
-      '<div class="desc">照片会先做图像理解，给出故障类型、紧急度与置信度。</div></div>' +
-      '<div class="result-card"><div class="rt"><b>2 · 先给自助方案</b></div>' +
-      '<div class="desc">跳闸、漏水这类问题，先告诉你关阀门、断大功率电器等安全步骤。</div></div>' +
-      '<div class="result-card"><div class="rt"><b>3 · 确认后建单</b></div>' +
-      '<div class="desc">置信度够高会自动建单；不够高就由你点“确认并建单”，不擅自派单。</div></div>' +
-      '</div>';
+    resultBox.innerHTML = M.empty('待提交', '提交后在这里查看受理结果。照片判断需要核实时，可确认后建单。');
   }
 
+  var previewUrl = '';
   function renderPreview() {
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    previewUrl = '';
     if (!file) { preview.innerHTML = ''; return; }
-    var url = URL.createObjectURL(file);
-    preview.innerHTML = '<div class="preview"><img alt="照片预览" src="' + url + '">' +
+    previewUrl = URL.createObjectURL(file);
+    preview.innerHTML = '<div class="preview"><img alt="照片预览" src="' + previewUrl + '">' +
       '<button class="remove" type="button" id="removePhoto" aria-label="移除照片">' +
       M.icon('close') + '</button></div>';
     document.getElementById('removePhoto').addEventListener('click', function () {
-      file = null; fileInput.value = ''; renderPreview();
+      if (busy) return;
+      file = null; fileInput.value = ''; renderPreview(); dz.focus();
     });
-    setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
   }
 
   function fileToBase64(f) {
@@ -132,11 +128,13 @@
     });
   }
 
-  function chooseFile() { fileInput.click(); }
+  function chooseFile() { if (!busy) fileInput.click(); }
 
   function setBusy(value, label) {
     busy = value;
     document.getElementById('submitBtn').disabled = value;
+    document.getElementById('resetBtn').disabled = value;
+    dz.disabled = value;
     submitState.textContent = label || '';
   }
 
@@ -159,16 +157,21 @@
   }
 
   async function confirmTicket() {
-    if (!lastUpload) return;
+    if (busy || !lastUpload) return;
     var location = document.getElementById('location').value.trim();
     var category = document.getElementById('category').value;
     var description = document.getElementById('description').value.trim();
     var contact = document.getElementById('contact').value.trim();
+    if (!location || !description || !uploadedDraft || uploadedDraft.file !== file ||
+        uploadedDraft.details !== JSON.stringify([location, category, description])) {
+      M.toast('报修信息已更改，请重新提交确认。', 'warn');
+      return;
+    }
     var vision = lastUpload.vision || {};
     if (category === '其他' && vision.fault_type) category = vision.fault_type;
     var ok = await M.confirm({
       title: '确认并建单？',
-      body: '将按“' + (vision.fault_type || category) + '”创建工单，地点：' + location,
+      body: '将在「' + location + '」创建「' + category + '」工单。',
       okText: '确认建单'
     });
     if (!ok) return;
@@ -202,23 +205,36 @@
       return;
     }
     setBusy(true, file ? '正在上传并识别照片…' : '正在提交…');
-    resultBox.innerHTML = '<div class="stack-sm"><div class="skel skel-line"></div>' +
-      '<div class="skel skel-line"></div><div class="skel skel-line"></div></div>';
+    resultBox.setAttribute('aria-busy', 'true');
+    M.skeleton(resultBox, 3);
     resultHint.textContent = '处理中';
     try {
-      var uploadId = null;
-      if (file) {
-        var b64 = await fileToBase64(file);
+      if (!file) {
+        var fields = { location: location, category: category, description: description, contact: contact };
+        var snapshot = JSON.stringify(fields);
+        if (!textDraft || textDraft.snapshot !== snapshot) {
+          var bytes = crypto.getRandomValues(new Uint8Array(16));
+          textDraft = { snapshot: snapshot, id: Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('') };
+        }
+        var created = await M.post('/api/tickets', { ...fields, request_id: textDraft.id });
+        resultBox.innerHTML = ticketCard(created.ticket);
+        resultHint.textContent = '已建单';
+        return;
+      }
+      var details = JSON.stringify([location, category, description]);
+      if (!uploadedDraft || uploadedDraft.file !== file || uploadedDraft.details !== details) {
+        var photo = file;
+        var b64 = await fileToBase64(photo);
         lastUpload = await M.post('/api/upload', {
-          filename: file.name, data_b64: b64,
+          filename: photo.name, data_b64: b64,
           hint_text: [location, category, description].join(' ')
         });
-        uploadId = lastUpload.upload_id;
-        setBusy(true, '照片识别完成，正在走受理流程…');
+        uploadedDraft = { file: photo, details: details };
       }
+      setBusy(true, '正在受理…');
       var question = location + ' ' + category + '故障：' + description + '，帮我报修。';
-      var body = { question: question, location: location, description: description, contact: contact };
-      if (uploadId) body.upload_id = uploadId;
+      var body = { question: question, location: location, description: description, contact: contact,
+        upload_id: lastUpload.upload_id };
       var resp = await M.post('/api/chat', body);
 
       var html = '';
@@ -229,7 +245,7 @@
       } else {
         html += '<div class="banner ' + (resp.branch === 'ask_confirm' ? 'warn' : '') + '">' +
           M.esc(resp.answer || '还需要补充信息才能建单。') + '</div>';
-        if (resp.vision && resp.vision.need_confirm && lastUpload) {
+        if (resp.branch === 'ask_confirm' && resp.vision && resp.vision.need_confirm) {
           html += '<div class="head-actions" style="margin-top:10px">' +
             '<button class="btn primary" id="confirmBtn" type="button">确认并建单</button></div>';
         }
@@ -245,6 +261,8 @@
       M.toast(M.errorText(err), 'bad');
     } finally {
       setBusy(false);
+      resultBox.removeAttribute('aria-busy');
+      if (matchMedia('(max-width: 980px)').matches) document.getElementById('repairResult').scrollIntoView({ block: 'nearest' });
     }
   }
 
@@ -286,9 +304,6 @@
     } catch (e) { /* 忽略 */ }
 
     dz.addEventListener('click', chooseFile);
-    dz.addEventListener('keydown', function (e) {
-      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); chooseFile(); }
-    });
     ['dragenter', 'dragover'].forEach(function (n) {
       dz.addEventListener(n, function (e) { e.preventDefault(); dz.classList.add('drag'); });
     });
@@ -296,12 +311,14 @@
       dz.addEventListener(n, function (e) { e.preventDefault(); dz.classList.remove('drag'); });
     });
     dz.addEventListener('drop', function (e) {
+      if (busy) return;
       var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
       if (!f) return;
       if (f.size > 8 * 1024 * 1024) { M.toast('照片应小于或等于 8MB', 'bad'); return; }
       file = f; renderPreview();
     });
     fileInput.addEventListener('change', function () {
+      if (busy) return;
       var f = fileInput.files && fileInput.files[0];
       if (!f) return;
       if (f.size > 8 * 1024 * 1024) {
@@ -313,6 +330,7 @@
     document.getElementById('resetBtn').addEventListener('click', function () {
       document.getElementById('repairForm').reset();
       file = null; fileInput.value = ''; lastUpload = null;
+      uploadedDraft = null; textDraft = null;
       renderPreview(); steps(); resultHint.textContent = '提交后在这里显示';
     });
     await loadRecent();

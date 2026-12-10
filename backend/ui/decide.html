@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>资格判定 · 校园办事通</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='11' fill='%231f7a63'/%3E%3Cpath d='M10 21h6.2l2.6-7 4.2 13 2.4-6H30' stroke='white' stroke-width='2.4' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="icon" type="image/svg+xml" href="/assets/campus-mark.svg">
 <link rel="stylesheet" href="assets/ui.css">
 <script>(function(){try{var m=localStorage.getItem('mist-theme')||'auto';var d=window.matchMedia('(prefers-color-scheme: dark)').matches;document.documentElement.setAttribute('data-theme',m==='auto'?(d?'dark':'light'):m);}catch(e){}})();</script>
 </head>
@@ -16,47 +16,36 @@
   <div class="wrap">
     <section class="pagehead">
       <div>
-        <p class="eyebrow">Decision</p>
         <h1>资助资格判定</h1>
-        <p class="lede">按公开政策条件做规则推理，不是检索，也不是让大模型猜。结论逐条带政策出处；不确定的字段可以留空。</p>
-      </div>
-      <div class="head-actions">
-        <span class="badge plain">规则引擎 · 可复现</span>
+        <p class="lede">填写已知条件，查看可申请的项目、待补信息和政策出处。</p>
       </div>
     </section>
 
-    <div class="grid-2">
-      <section class="glass panel">
+    <div class="workspace-grid">
+      <section class="glass panel workspace-primary">
         <header class="panel-head"><h2>我的情况</h2><span class="hint">只填确定的项</span></header>
         <div class="panel-body">
           <form id="decideForm" class="stack">
             <div id="formFields"><div class="skel skel-line"></div><div class="skel skel-line"></div></div>
-            <div class="head-actions">
+            <div class="form-actions">
               <button class="btn primary" id="calcBtn" type="submit">开始判定</button>
               <button class="btn" id="resetBtn" type="button">重填</button>
-              <span class="note" id="calcState"></span>
+              <span class="note" id="calcState" role="status"></span>
             </div>
           </form>
         </div>
       </section>
 
-      <section class="glass panel" id="resultPanel">
+      <section class="glass panel linked-panel workspace-secondary" id="resultPanel">
         <header class="panel-head"><h2>判定结果</h2><span class="hint" id="resultHint">等待提交</span></header>
-        <div class="panel-body" id="resultBox">
-          <div class="result-card">
-            <div class="rt"><b>怎么算的</b></div>
-            <div class="desc">政策被结构化为“条件 / 材料 / 截止 / 出处 / 互斥”五类字段，
-              由规则引擎逐条判定；同样的输入永远得到同样的结果。大模型只负责把结论说成人话，
-              不参与判定本身。</div>
-          </div>
-          <div class="note" style="margin-top:12px">资格判定是预判，最终以学校官方认定结果为准。</div>
+        <div class="panel-body" id="resultBox" aria-live="polite">
+          <div class="empty"><strong>等待判定</strong>填写至少一项条件即可开始。</div>
         </div>
       </section>
     </div>
   </div>
 </main>
 
-<nav id="dock"></nav>
 <div id="toastHost" class="toast-host"></div>
 
 <script src="assets/ui.js"></script>
@@ -66,6 +55,8 @@
   var M = window.Mist;
   var user = null;
   var boolState = {};
+  var resultBox = document.getElementById('resultBox');
+  var emptyResult = resultBox.innerHTML;
 
   function fieldControl(f) {
     var key = M.esc(f.key);
@@ -73,26 +64,26 @@
     var hint = f.hint ? '<span class="hint">' + M.esc(f.hint) + '</span>' : '';
     if (f.type === 'bool') {
       boolState[f.key] = undefined;
-      return '<div class="field"><label>' + label + '</label>' +
-        '<div class="seg" data-bool="' + key + '">' +
-          '<button type="button" data-v="true">是</button>' +
-          '<button type="button" data-v="false">否</button>' +
-          '<button type="button" data-v="">不清楚</button></div>' + hint + '</div>';
+      return '<div class="field"><span class="field-label" id="label-' + key + '">' + label + '</span>' +
+        '<div class="seg" role="group" aria-labelledby="label-' + key + '" data-bool="' + key + '">' +
+          '<button type="button" aria-pressed="false" data-v="true">是</button>' +
+          '<button type="button" aria-pressed="false" data-v="false">否</button>' +
+          '<button type="button" aria-pressed="true" class="on" data-v="">不清楚</button></div>' + hint + '</div>';
     }
     if (f.key === 'grade') {
-      return '<div class="field"><label>' + label + '</label>' +
-        '<select data-key="' + key + '" data-type="int">' +
+      return '<div class="field"><label for="field-' + key + '">' + label + '</label>' +
+        '<select id="field-' + key + '" data-key="' + key + '" data-type="int">' +
           '<option value="">请选择</option>' +
           '<option value="1">大一</option><option value="2">大二</option>' +
           '<option value="3">大三</option><option value="4">大四</option></select>' + hint + '</div>';
     }
     if (f.type === 'str') {
-      return '<div class="field"><label>' + label + '</label>' +
-        '<select data-key="' + key + '" data-type="str">' +
+      return '<div class="field"><label for="field-' + key + '">' + label + '</label>' +
+        '<select id="field-' + key + '" data-key="' + key + '" data-type="str">' +
           '<option value="">请选择</option><option>无</option><option>有</option></select>' + hint + '</div>';
     }
-    return '<div class="field"><label>' + label + '</label>' +
-      '<input type="number" data-key="' + key + '" data-type="' + (f.type === 'int' ? 'int' : 'float') + '" ' +
+    return '<div class="field"><label for="field-' + key + '">' + label + '</label>' +
+      '<input type="number" id="field-' + key + '" data-key="' + key + '" data-type="' + (f.type === 'int' ? 'int' : 'float') + '" ' +
       'step="' + (f.type === 'int' ? '1' : '0.1') + '" placeholder="' + (f.example !== undefined ? M.esc(f.example) : '') + '">' +
       hint + '</div>';
   }
@@ -108,8 +99,8 @@
     var html = groups.map(function (g) {
       var items = g.keys.filter(function (k) { return byKey[k]; });
       if (!items.length) return '';
-      return '<div class="stack-sm" style="margin-bottom:16px"><p class="eyebrow">' + g.title + '</p>' +
-        '<div class="form-grid">' + items.map(function (k) { return fieldControl(byKey[k]); }).join('') + '</div></div>';
+      return '<fieldset class="form-section"><legend>' + g.title + '</legend>' +
+        '<div class="form-grid">' + items.map(function (k) { return fieldControl(byKey[k]); }).join('') + '</div></fieldset>';
     }).join('');
     document.getElementById('formFields').innerHTML = html;
     Array.prototype.forEach.call(document.querySelectorAll('[data-bool]'), function (seg) {
@@ -121,6 +112,7 @@
         boolState[key] = v === '' ? undefined : v === 'true';
         Array.prototype.forEach.call(seg.querySelectorAll('button'), function (x) {
           x.classList.toggle('on', x === b);
+          x.setAttribute('aria-pressed', x === b);
         });
       });
     });
@@ -154,9 +146,9 @@
     var materials = (item.materials || []).map(function (m) {
       return '<span class="tag">' + M.esc(m) + '</span>';
     }).join('');
-    var met = (item.met || []).map(function (x) { return '<li>符合：' + M.esc(x) + '</li>'; }).join('');
-    var unmet = (item.unmet || []).map(function (x) { return '<li>不符合：' + M.esc(x) + '</li>'; }).join('');
-    var missing = (item.missing || []).map(function (x) { return '<li>缺少信息：' + M.esc(x) + '</li>'; }).join('');
+    var met = (item.met || []).map(function (x) { return '<li class="met">符合：' + M.esc(x) + '</li>'; }).join('');
+    var unmet = (item.unmet || []).map(function (x) { return '<li class="unmet">不符合：' + M.esc(x) + '</li>'; }).join('');
+    var missing = (item.missing || []).map(function (x) { return '<li class="missing">缺少信息：' + M.esc(x) + '</li>'; }).join('');
     return '<div class="result-card ' + tone + '">' +
       '<div class="rt"><b>' + M.esc(item.name) + '</b><span class="small">' + M.esc(item.amount || '') + '</span></div>' +
       (met || unmet || missing ? '<ul>' + met + unmet + missing + '</ul>' : '') +
@@ -213,7 +205,7 @@
         M.esc(data.answer) + '</div></div></div>';
     }
 
-    html += '<div class="note">判定由 policy_rules.py 规则引擎完成；以上为预判，最终以学校官方认定结果为准。</div>';
+    html += '<div class="note">以上为资格预判，最终以学校认定为准。</div>';
     html += '</div>';
     document.getElementById('resultBox').innerHTML = html;
     document.getElementById('resultHint').textContent = '已生成 · 可复核';
@@ -227,14 +219,18 @@
       return;
     }
     var btn = document.getElementById('calcBtn');
+    if (btn.disabled) return;
+    var reset = document.getElementById('resetBtn');
     var state = document.getElementById('calcState');
     btn.disabled = true;
+    reset.disabled = true;
     state.textContent = '判定中…';
-    document.getElementById('resultBox').innerHTML =
-      '<div class="skel skel-line"></div><div class="skel skel-line"></div><div class="skel skel-line"></div>';
+    resultBox.setAttribute('aria-busy', 'true');
+    M.skeleton(resultBox, 3);
     try {
       var data = await M.post('/api/decision', { profile: profile });
       renderResult(data);
+      if (matchMedia('(max-width: 980px)').matches) document.getElementById('resultPanel').scrollIntoView({ block: 'nearest' });
     } catch (err) {
       document.getElementById('resultBox').innerHTML =
         '<div class="banner bad">' + M.esc(M.errorText(err)) + '</div>';
@@ -242,6 +238,8 @@
       M.toast(M.errorText(err), 'bad');
     } finally {
       btn.disabled = false;
+      reset.disabled = false;
+      resultBox.removeAttribute('aria-busy');
       state.textContent = '';
     }
   }
@@ -262,8 +260,10 @@
       document.getElementById('decideForm').reset();
       boolState = {};
       Array.prototype.forEach.call(document.querySelectorAll('.seg button'), function (b) {
-        b.classList.remove('on');
+        b.classList.toggle('on', b.dataset.v === '');
+        b.setAttribute('aria-pressed', b.dataset.v === '');
       });
+      resultBox.innerHTML = emptyResult;
       document.getElementById('resultHint').textContent = '等待提交';
     });
   })();

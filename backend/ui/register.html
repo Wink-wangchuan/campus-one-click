@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>注册 · 校园办事通</title>
+<link rel="icon" type="image/svg+xml" href="/assets/campus-mark.svg">
+<link rel="stylesheet" href="assets/ui.css">
+<script>
+(function () {
+  try {
+    var mode = localStorage.getItem('mist-theme') || 'auto';
+    var dark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+    document.documentElement.setAttribute('data-theme',
+      mode === 'auto' ? (dark ? 'dark' : 'light') : mode);
+  } catch (e) { /* 隐私模式忽略 */ }
+})();
+</script>
+</head>
+<body>
+<a class="skip" href="#registerMain">跳到注册表单</a>
+
+<div class="login">
+  <section class="login-hero">
+    <div class="login-brand">
+      <span class="brand-mark" id="brandMark"></span>
+      <span>
+        <b>校园办事通</b>
+        <small>Campus Service</small>
+      </span>
+    </div>
+
+    <div class="login-hero-main">
+      <p class="login-eyebrow">Campus Service Console</p>
+      <h1>一个入口，<br><em>办完校园里的事</em></h1>
+      <p>注册账号后，由管理员审批并分配角色。学生、教师、维修工、管理员进入后看到的工作台各不相同。</p>
+      <div class="login-visual" aria-hidden="true">
+        <i></i><i class="warm"></i><i class="hot"></i><i></i><i></i><i class="warm"></i>
+        <i class="hot"></i><i class="hot"></i><i class="warm"></i><i></i><i class="warm"></i><i></i>
+        <i></i><i class="warm"></i><i></i><i class="hot"></i><i></i><i></i>
+      </div>
+    </div>
+
+    <div class="login-features">
+      <div><b>提交申请</b><span>填写账号与身份信息</span></div>
+      <div><b>管理员审批</b><span>审核通过并分配角色</span></div>
+      <div><b>登录使用</b><span>按角色进入对应工作台</span></div>
+    </div>
+  </section>
+
+  <main class="login-panel" id="registerMain">
+    <button class="iconbtn login-theme" type="button" data-theme-btn aria-label="切换外观"></button>
+
+    <div class="login-box">
+      <p class="eyebrow">Register</p>
+      <h2>注册账号</h2>
+      <p class="sub">提交后需要管理员审批并分配角色，通过后即可登录。</p>
+
+      <div class="login-tabs" role="tablist" aria-label="注册方式">
+        <button type="button" class="on" role="tab" aria-selected="true">新用户注册</button>
+        <button type="button" role="tab" aria-selected="false" disabled title="暂未开放">统一身份认证</button>
+      </div>
+
+      <form id="registerForm" autocomplete="on" novalidate>
+        <div class="field">
+          <label for="uid">账号</label>
+          <input id="uid" name="user_id" type="text" autocomplete="username"
+                 placeholder="4-32 位字母、数字或下划线" required>
+        </div>
+        <div class="field">
+          <label for="name">姓名</label>
+          <input id="name" name="name" type="text" autocomplete="name" placeholder="真实姓名" required>
+        </div>
+        <div class="field">
+          <label for="dept">班级 / 部门</label>
+          <input id="dept" name="dept" type="text" autocomplete="organization"
+                 placeholder="例如：25级软件技术2班 / 后勤保障处">
+        </div>
+        <div class="field">
+          <label for="pwd">密码</label>
+          <input id="pwd" name="password" type="password" autocomplete="new-password"
+                 placeholder="至少 6 位，不能是纯数字" required>
+        </div>
+        <div class="field">
+          <label for="pwd2">确认密码</label>
+          <input id="pwd2" name="password2" type="password" autocomplete="new-password"
+                 placeholder="再输一遍密码" required>
+        </div>
+        <p class="form-error" id="registerError" role="alert" aria-live="polite"></p>
+        <button class="btn primary lg block" id="registerBtn" type="submit">提交注册申请</button>
+      </form>
+
+      <div class="auth-result" id="registerResult" hidden>
+        <b>申请已提交</b>
+        <p>账号 <strong id="resultUid"></strong> 正在等待管理员审批。审批通过并分配角色后即可登录。</p>
+        <a class="btn primary block" href="/login.html">返回登录</a>
+      </div>
+
+      <div class="login-links">
+        <a href="/login.html">已有账号？返回登录</a>
+        <span class="sep">·</span>
+        <a href="/forgot.html">忘记密码</a>
+      </div>
+      <p class="login-foot">华为 ICT 大赛创新赛 · 赛题 2 · 校园事务智能体</p>
+    </div>
+  </main>
+</div>
+
+<script src="assets/ui.js"></script>
+<script>
+(function () {
+  'use strict';
+  var M = window.Mist;
+  M.paintTheme();
+  M.$$('[data-theme-btn]').forEach(function (btn) {
+    btn.addEventListener('click', M.cycleTheme);
+  });
+  document.getElementById('brandMark').innerHTML = M.brandMark();
+
+  var form = document.getElementById('registerForm');
+  var uid = document.getElementById('uid');
+  var name = document.getElementById('name');
+  var dept = document.getElementById('dept');
+  var pwd = document.getElementById('pwd');
+  var pwd2 = document.getElementById('pwd2');
+  var err = document.getElementById('registerError');
+  var btn = document.getElementById('registerBtn');
+
+  function fail(message, focus) {
+    err.textContent = message;
+    if (focus) focus.focus();
+  }
+
+  form.addEventListener('submit', async function (e) {
+    e.preventDefault();
+    err.textContent = '';
+    var account = uid.value.trim();
+    var realName = name.value.trim();
+    var department = dept.value.trim();
+    var password = pwd.value;
+    var confirm = pwd2.value;
+
+    if (!/^[A-Za-z0-9_.\-]{4,32}$/.test(account)) {
+      return fail('账号需为 4-32 位字母、数字、下划线或点', uid);
+    }
+    if (!realName) return fail('请填写姓名', name);
+    if (password.length < 6) return fail('密码至少 6 位', pwd);
+    if (/^\d+$/.test(password)) return fail('密码不能是纯数字', pwd);
+    if (password !== confirm) return fail('两次输入的密码不一致', pwd2);
+
+    btn.disabled = true;
+    btn.textContent = '提交中…';
+    try {
+      var res = await fetch('/api/register', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          user_id: account, name: realName, dept: department, password: password
+        })
+      });
+      var data = await res.json().catch(function () { return {}; });
+      if (!res.ok || !data.ok) {
+        fail(data.error || '注册失败，请稍后再试');
+        return;
+      }
+      document.getElementById('resultUid').textContent = account;
+      form.hidden = true;
+      document.getElementById('registerResult').hidden = false;
+    } catch (ex) {
+      fail('网络异常，请稍后再试');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '提交注册申请';
+    }
+  });
+})();
+</script>
+</body>
+</html>

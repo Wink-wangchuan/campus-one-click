@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>观测 · 校园办事通</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='11' fill='%231f7a63'/%3E%3Cpath d='M10 21h6.2l2.6-7 4.2 13 2.4-6H30' stroke='white' stroke-width='2.4' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="icon" type="image/svg+xml" href="/assets/campus-mark.svg">
 <link rel="stylesheet" href="assets/ui.css">
 <script>(function(){try{var m=localStorage.getItem('mist-theme')||'auto';var d=window.matchMedia('(prefers-color-scheme: dark)').matches;document.documentElement.setAttribute('data-theme',m==='auto'?(d?'dark':'light'):m);}catch(e){}})();</script>
 </head>
@@ -28,6 +28,7 @@
     <div class="head-actions" style="margin-bottom:16px">
       <div class="seg" id="tabs">
         <button type="button" data-tab="run" class="on">运行</button>
+        <button type="button" data-tab="accounts">账号</button>
         <button type="button" data-tab="eval">评估</button>
         <button type="button" data-tab="audit">审计</button>
         <button type="button" data-tab="traces">调用链</button>
@@ -39,7 +40,6 @@
   </div>
 </main>
 
-<nav id="dock"></nav>
 <div id="toastHost" class="toast-host"></div>
 
 <script src="assets/ui.js"></script>
@@ -166,6 +166,154 @@
     }
   }
 
+  var ROLE_OPTIONS = ['学生', '教师', '维修工', '管理员'];
+
+  function roleOptions(current, attr, uid) {
+    return '<select ' + attr + '="' + M.esc(uid) + '" aria-label="分配角色">' +
+      ROLE_OPTIONS.map(function (r) {
+        return '<option' + (r === current ? ' selected' : '') + '>' + r + '</option>';
+      }).join('') + '</select>';
+  }
+
+  function userState(u) {
+    if (u.disabled) return '<span class="badge bad">停用</span>';
+    if (u.status === 'pending') return '<span class="badge warn">待审批</span>';
+    if (u.status === 'rejected') return '<span class="badge bad">已驳回</span>';
+    return '<span class="badge ok">正常</span>';
+  }
+
+  async function loadAccounts() {
+    pane.innerHTML = '<div class="glass panel"><div class="panel-body"><div class="skel skel-line"></div>' +
+      '<div class="skel skel-line"></div></div></div>';
+    try {
+      var r = await Promise.all([
+        M.api('/api/users?status=pending'),
+        M.api('/api/account_requests'),
+        M.api('/api/users')
+      ]);
+      var pending = (r[0] && r[0].users) || [];
+      var requests = (r[1] && r[1].requests) || [];
+      var all = (r[2] && r[2].users) || [];
+
+      var pendingHtml = pending.length ? '<div class="stack-sm">' + pending.map(function (u) {
+        return '<div class="result-card"><div class="rt"><b>' + M.esc(u.name) + ' · ' + M.esc(u.user_id) + '</b>' +
+          '<span class="badge warn">待审批</span></div>' +
+          '<div class="desc">' + M.esc(u.dept || '未填写班级 / 部门') + ' · 注册于 ' + M.esc(u.created_at) + '</div>' +
+          '<div class="head-actions">' + roleOptions('学生', 'data-approve-role', u.user_id) +
+          '<button class="btn small primary" type="button" data-approve="' + M.esc(u.user_id) + '">通过并分配</button>' +
+          '<button class="btn small" type="button" data-reject="' + M.esc(u.user_id) + '">驳回</button></div></div>';
+      }).join('') + '</div>' : M.empty('没有待审批账号', '新用户注册后会出现在这里。');
+
+      var requestHtml = requests.length ? '<div class="stack-sm">' + requests.map(function (q) {
+        return '<div class="result-card"><div class="rt"><b>' + M.esc(q.user_id) + '</b>' +
+          '<span class="badge warn">待处理</span></div>' +
+          '<div class="desc">' + M.esc(q.note || '未填写说明') + ' · 提交于 ' + M.esc(q.created_at) + '</div>' +
+          '<div class="head-actions">' +
+          '<button class="btn small primary" type="button" data-reset-request="' + q.id + '">生成临时密码</button>' +
+          '<button class="btn small" type="button" data-ignore-request="' + q.id + '">忽略</button></div></div>';
+      }).join('') + '</div>' : M.empty('没有找回密码申请', '用户在「忘记密码」页提交后会出现。');
+
+      var table = '<div class="table-scroll"><table class="table"><thead><tr>' +
+        '<th>账号</th><th>姓名</th><th>角色</th><th>状态</th><th>最后登录</th></tr></thead><tbody>' +
+        all.map(function (u) {
+          return '<tr><td class="mono">' + M.esc(u.user_id) + '</td><td>' + M.esc(u.name) + '</td>' +
+            '<td>' + roleOptions(u.role, 'data-role-for', u.user_id) + '</td>' +
+            '<td>' + userState(u) + '</td><td>' + M.esc(u.last_login_at || '—') + '</td></tr>';
+        }).join('') + '</tbody></table></div>';
+
+      pane.innerHTML = '<div class="stack">' +
+        panel('待审批账号', '注册后需分配角色', pendingHtml) +
+        panel('找回密码申请', '只显示待处理', requestHtml) +
+        panel('全部账号', '可直接调整角色', table) +
+        '</div>';
+
+      Array.prototype.forEach.call(pane.querySelectorAll('[data-approve]'), function (btn) {
+        btn.addEventListener('click', async function () {
+          var uid = btn.getAttribute('data-approve');
+          var sel = btn.closest('.head-actions').querySelector('select');
+          btn.disabled = true;
+          try {
+            var res = await M.post('/api/users/' + encodeURIComponent(uid) + '/approve', { role: sel.value });
+            if (res && res.error) { M.toast(res.error, 'bad'); return; }
+            M.toast('已通过 ' + uid + '，角色：' + sel.value, 'ok');
+            await loadAccounts();
+          } catch (err) { M.toast(M.errorText(err), 'bad'); }
+          finally { btn.disabled = false; }
+        });
+      });
+
+      Array.prototype.forEach.call(pane.querySelectorAll('[data-reject]'), function (btn) {
+        btn.addEventListener('click', async function () {
+          var uid = btn.getAttribute('data-reject');
+          var ok = await M.confirm({
+            title: '驳回注册申请？', body: '账号 ' + uid + ' 将无法登录，可稍后在全部账号里重新审批。',
+            okText: '驳回', danger: true
+          });
+          if (!ok) return;
+          try {
+            var res = await M.post('/api/users/' + encodeURIComponent(uid) + '/reject', {});
+            if (res && res.error) { M.toast(res.error, 'bad'); return; }
+            M.toast('已驳回 ' + uid, 'ok');
+            await loadAccounts();
+          } catch (err) { M.toast(M.errorText(err), 'bad'); }
+        });
+      });
+
+      Array.prototype.forEach.call(pane.querySelectorAll('[data-reset-request]'), function (btn) {
+        btn.addEventListener('click', async function () {
+          var ok = await M.confirm({
+            title: '生成临时密码？', body: '系统会生成一个随机临时密码，原密码立即失效，用户需用它重新登录。',
+            okText: '生成'
+          });
+          if (!ok) return;
+          btn.disabled = true;
+          try {
+            var res = await M.post('/api/account_requests/' + btn.getAttribute('data-reset-request') + '/resolve',
+              { action: 'reset' });
+            if (res && res.error) { M.toast(res.error, 'bad'); return; }
+            await M.confirm({
+              title: '临时密码', body: '账号 ' + res.user_id + ' 的临时密码：' + res.password +
+                '\n只显示这一次，请线下告知用户。', okText: '已记下'
+            });
+            await loadAccounts();
+          } catch (err) { M.toast(M.errorText(err), 'bad'); }
+          finally { btn.disabled = false; }
+        });
+      });
+
+      Array.prototype.forEach.call(pane.querySelectorAll('[data-ignore-request]'), function (btn) {
+        btn.addEventListener('click', async function () {
+          try {
+            var res = await M.post('/api/account_requests/' + btn.getAttribute('data-ignore-request') + '/resolve',
+              { action: 'reject' });
+            if (res && res.error) { M.toast(res.error, 'bad'); return; }
+            M.toast('已忽略该申请', 'ok');
+            await loadAccounts();
+          } catch (err) { M.toast(M.errorText(err), 'bad'); }
+        });
+      });
+
+      Array.prototype.forEach.call(pane.querySelectorAll('[data-role-for]'), function (sel) {
+        sel.addEventListener('change', async function () {
+          var uid = sel.getAttribute('data-role-for');
+          var ok = await M.confirm({
+            title: '调整角色？', body: '把 ' + uid + ' 的角色改为「' + sel.value + '」，该账号现有会话会失效。',
+            okText: '确认调整'
+          });
+          if (!ok) { await loadAccounts(); return; }
+          try {
+            var res = await M.post('/api/users/' + encodeURIComponent(uid) + '/role', { role: sel.value });
+            if (res && res.error) { M.toast(res.error, 'bad'); return; }
+            M.toast('已调整为 ' + sel.value, 'ok');
+            await loadAccounts();
+          } catch (err) { M.toast(M.errorText(err), 'bad'); }
+        });
+      });
+    } catch (err) {
+      pane.innerHTML = '<div class="banner bad">' + M.esc(M.errorText(err)) + '</div>';
+    }
+  }
+
   async function loadAudit() {
     pane.innerHTML = '<div class="glass panel"><div class="panel-body"><div class="skel skel-line"></div></div></div>';
     try {
@@ -256,6 +404,7 @@
     });
     if (location.hash !== '#' + tab) history.replaceState(null, '', '#' + tab);
     if (tab === 'run') loadRun();
+    else if (tab === 'accounts') loadAccounts();
     else if (tab === 'eval') loadEval();
     else if (tab === 'audit') loadAudit();
     else if (tab === 'traces') loadTraces();
@@ -273,7 +422,7 @@
       b.addEventListener('click', function () { switchTab(b.getAttribute('data-tab')); });
     });
     var start = (location.hash || '#run').slice(1);
-    if (['run', 'eval', 'audit', 'traces', 'data'].indexOf(start) < 0) start = 'run';
+    if (['run', 'accounts', 'eval', 'audit', 'traces', 'data'].indexOf(start) < 0) start = 'run';
     switchTab(start);
   })();
 })();

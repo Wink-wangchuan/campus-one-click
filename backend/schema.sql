@@ -167,7 +167,7 @@ CREATE TABLE IF NOT EXISTS meta (
 -- ---------- 11. 账号（登录用）----------
 -- 密码只存"盐 + 派生值"，不存明文、也不存可逆加密：
 -- 万一数据库文件被人拷走，也还原不出用户的密码（PBKDF2-HMAC-SHA256，20 万次迭代）。
--- 角色只有两种：学生（办事的人）/ 管理员（受理台、后勤）。
+-- 角色：学生 / 教师 / 维修工 / 管理员；注册后 status=pending，管理员审批并分配角色后才可登录。
 CREATE TABLE IF NOT EXISTS users (
     user_id       TEXT PRIMARY KEY,          -- 登录账号（学生用学号，后勤用工号）
     name          TEXT NOT NULL,             -- 显示名（张俊楷 / 后勤受理台）
@@ -177,9 +177,23 @@ CREATE TABLE IF NOT EXISTS users (
     pw_hash       TEXT NOT NULL,
     iterations    INTEGER NOT NULL DEFAULT 200000,
     disabled      INTEGER NOT NULL DEFAULT 0,
+    status        TEXT NOT NULL DEFAULT 'active',   -- active / pending / rejected
     created_at    TEXT NOT NULL,
     last_login_at TEXT
 );
+
+-- ---------- 11.5 账号申请（忘记密码等需要管理员处理的请求）----------
+CREATE TABLE IF NOT EXISTS account_requests (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id    TEXT NOT NULL,
+    kind       TEXT NOT NULL,                -- reset（忘记密码）
+    note       TEXT,                         -- 用户填写的说明
+    status     TEXT NOT NULL DEFAULT 'pending',  -- pending / done / rejected
+    created_at TEXT NOT NULL,
+    handled_at TEXT,
+    handled_by TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_account_requests_status ON account_requests(status, created_at);
 
 -- ---------- 12. 会话（登录后拿到的令牌）----------
 -- 为什么会话要入库而不是只放内存：服务重启后已登录的人不该被踢出去；

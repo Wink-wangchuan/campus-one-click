@@ -530,24 +530,84 @@ def get_user(user_id: str):
     return db.query_one("SELECT * FROM users WHERE user_id=?", ((user_id or "").strip(),))
 
 
-def list_users(include_disabled: bool = True) -> list:
+def list_users(include_disabled: bool = True, status: str = None) -> list:
     """账号清单（不含密码材料，界面与命令行都能用）。"""
-    sql = ("SELECT user_id,name,role,dept,disabled,created_at,last_login_at FROM users"
-           + ("" if include_disabled else " WHERE disabled=0")
-           + " ORDER BY role DESC, user_id")
-    return db.query(sql)
+    sql = "SELECT user_id,name,role,dept,disabled,status,created_at,last_login_at FROM users"
+    where, args = [], []
+    if not include_disabled:
+        where.append("disabled=0")
+    if status:
+        where.append("status=?")
+        args.append(status)
+    if where:
+        sql += " WHERE " + " AND ".join(where)
+    sql += " ORDER BY role DESC, user_id"
+    return db.query(sql, tuple(args))
 
 
 def upsert_user(user_id: str, name: str, role: str, dept: str,
-                pw_salt: str, pw_hash: str, iterations: int) -> None:
+                pw_salt: str, pw_hash: str, iterations: int, status: str = "active") -> None:
     """新增或更新账号（存在就改资料与密码，不存在就建）。"""
     db.execute(
-        "INSERT INTO users(user_id,name,role,dept,pw_salt,pw_hash,iterations,disabled,created_at)"
-        " VALUES(?,?,?,?,?,?,?,0,?)"
+        "INSERT INTO users(user_id,name,role,dept,pw_salt,pw_hash,iterations,disabled,status,created_at)"
+        " VALUES(?,?,?,?,?,?,?,0,?,?)"
         " ON CONFLICT(user_id) DO UPDATE SET name=excluded.name, role=excluded.role,"
         " dept=excluded.dept, pw_salt=excluded.pw_salt, pw_hash=excluded.pw_hash,"
-        " iterations=excluded.iterations, disabled=0",
-        (user_id.strip(), name, role, dept, pw_salt, pw_hash, iterations, now()))
+        " iterations=excluded.iterations, disabled=0, status=excluded.status",
+        (user_id.strip(), name, role, dept, pw_salt, pw_hash, iterations, status, now()))
+
+
+def create_pending_user(user_id: str, name: str, dept: str,
+                        pw_salt: str, pw_hash: str, iterations: int) -> None:
+    """注册申请：先落一条 status=pending 的账号，管理员审批通过后才可登录。"""
+    db.execute(
+        "INSERT INTO users(user_id,name,role,dept,pw_salt,pw_hash,iterations,disabled,status,created_at)"
+        " VALUES(?,?,?,?,?,?,?,0,'pending',?)",
+        (user_id.strip(), name, "学生", dept, pw_salt, pw_hash, iterations, now()))
+
+
+def set_user_status(user_id: str, status: str) -> int:
+    return db.execute("UPDATE users SET status=? WHERE user_id=?", (status, user_id)).rowcount
+
+
+def set_user_role(user_id: str, role: str) -> int:
+    return db.execute("UPDATE users SET role=? WHERE user_id=?", (role, user_id)).rowcount
+
+
+def update_user_password(user_id: str, pw_salt: str, pw_hash: str, iterations: int) -> int:
+    return db.execute(
+        "UPDATE users SET pw_salt=?, pw_hash=?, iterations=? WHERE user_id=?",
+        (pw_salt, pw_hash, iterations, user_id)).rowcount
+
+
+def create_account_request(user_id: str, kind: str, note: str = "") -> int:
+    cur = db.execute(
+        "INSERT INTO account_requests(user_id,kind,note,status,created_at)"
+        " VALUES(?,?,?,'pending',?)", (user_id, kind, note, now()))
+    return cur.lastrowid
+
+
+def has_pending_request(user_id: str, kind: str) -> bool:
+    row = db.query_one(
+        "SELECT id FROM account_requests WHERE user_id=? AND kind=? AND status='pending'"
+        " ORDER BY id DESC LIMIT 1", (user_id, kind))
+    return bool(row)
+
+
+def list_account_requests(status: str = "pending", limit: int = 100) -> list:
+    return db.query(
+        "SELECT id,user_id,kind,note,status,created_at,handled_at,handled_by"
+        " FROM account_requests WHERE status=? ORDER BY id DESC LIMIT ?", (status, int(limit)))
+
+
+def get_account_request(req_id: int):
+    return db.query_one("SELECT * FROM account_requests WHERE id=?", (int(req_id),))
+
+
+def finish_account_request(req_id: int, status: str, handled_by: str) -> int:
+    return db.execute(
+        "UPDATE account_requests SET status=?, handled_at=?, handled_by=? WHERE id=?",
+        (status, now(), handled_by, int(req_id))).rowcount
 
 
 def set_user_disabled(user_id: str, disabled: bool) -> int:

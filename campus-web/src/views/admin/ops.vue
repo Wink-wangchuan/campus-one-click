@@ -1,0 +1,217 @@
+<template>
+  <div class="page">
+    <div class="page-head">
+      <div>
+        <h1>观测与评估</h1>
+        <p>调用链、Token 成本、评测通过率全部从数据库计算，服务重启不丢</p>
+      </div>
+      <div class="head-actions">
+        <el-button :loading="loadingMetrics" @click="loadMetrics">刷新指标</el-button>
+        <el-button type="primary" :loading="evaluating" @click="runEvaluation">运行评估（20 条）</el-button>
+      </div>
+    </div>
+
+    <div class="stat-grid">
+      <div class="stat-card">
+        <div class="label">请求数</div>
+        <div class="value">{{ metrics['请求数'] ?? '—' }}</div>
+      </div>
+      <div class="stat-card">
+        <div class="label">平均时延</div>
+        <div class="value">{{ metrics['平均时延(ms)'] ?? '—' }}<small> ms</small></div>
+      </div>
+      <div class="stat-card">
+        <div class="label">P95 时延</div>
+        <div class="value">{{ metrics['P95时延(ms)'] ?? '—' }}<small> ms</small></div>
+      </div>
+      <div class="stat-card">
+        <div class="label">失败数</div>
+        <div class="value">{{ metrics['失败数'] ?? '—' }}</div>
+      </div>
+      <div class="stat-card">
+        <div class="label">工具调用</div>
+        <div class="value">{{ metrics['工具调用次数'] ?? '—' }}</div>
+      </div>
+      <div class="stat-card">
+        <div class="label">估算成本</div>
+        <div class="value">{{ metrics['估算总成本(元)'] ?? '—' }}<small> 元</small></div>
+      </div>
+      <div class="stat-card">
+        <div class="label">知识库命中率</div>
+        <div class="value" style="font-size: 20px">{{ metrics['知识库分支命中率'] ?? '—' }}</div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top: 16px">
+      <div class="card-title"><h2>历史评估</h2></div>
+      <el-table :data="evalRuns" size="small">
+        <el-table-column prop="run_id" label="#" width="60" />
+        <el-table-column prop="started_at" label="运行时间" width="180" />
+        <el-table-column prop="total_cases" label="用例数" width="90" />
+        <el-table-column prop="passed_cases" label="通过" width="80" />
+        <el-table-column label="通过率" width="110">
+          <template #default="{ row }">
+            <el-tag :type="row.pass_rate >= 90 ? 'success' : 'warning'" size="small">
+              {{ row.pass_rate }}%
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="按类别" min-width="240">
+          <template #default="{ row }">
+            <span class="muted">
+              {{ Object.entries(row.by_category || {}).map(([k, v]) => `${k} ${v}%`).join(' · ') }}
+            </span>
+          </template>
+        </el-table-column>
+        <template #empty><div class="empty">还没有评估记录，点右上角「运行评估」</div></template>
+      </el-table>
+    </div>
+
+    <div class="card" style="margin-top: 16px">
+      <div class="card-title">
+        <h2>最近调用链</h2>
+        <span class="muted">共 {{ traces.length }} 条（最多 50 条）</span>
+      </div>
+      <el-table :data="traces" size="small">
+        <el-table-column prop="created_at" label="时间" width="170" />
+        <el-table-column prop="agent" label="智能体" width="110" />
+        <el-table-column prop="branch" label="分支" width="120" />
+        <el-table-column label="命中" width="70">
+          <template #default="{ row }">
+            <el-tag :type="row.hit ? 'success' : 'info'" size="small" effect="plain">
+              {{ row.hit ? '是' : '否' }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="question" label="问题（已脱敏）" min-width="220" show-overflow-tooltip />
+        <el-table-column prop="total_ms" label="耗时(ms)" width="100" />
+        <el-table-column prop="cost_cny" label="成本(元)" width="90" />
+        <el-table-column label="工具" width="140">
+          <template #default="{ row }">
+            <span class="muted mono">{{ (row.tools || []).join(', ') || '—' }}</span>
+          </template>
+        </el-table-column>
+        <template #empty><div class="empty">暂无调用记录，去「校园问答」问一句试试</div></template>
+      </el-table>
+    </div>
+
+    <el-dialog v-model="evalVisible" title="评估完成" width="640px">
+      <div v-if="evalResult" class="eval-result">
+        <div class="eval-head">
+          <div>
+            <p class="muted">用例数 {{ evalResult['用例数'] }} · 通过 {{ evalResult['通过数'] }}</p>
+            <strong class="rate">{{ evalResult['总体通过率'] }}%</strong>
+          </div>
+          <el-tag type="success" effect="light">已写入评估记录</el-tag>
+        </div>
+        <el-table :data="categoryRows" size="small">
+          <el-table-column prop="category" label="类别" />
+          <el-table-column prop="rate" label="通过率" width="100">
+            <template #default="{ row }">{{ row.rate }}%</template>
+          </el-table-column>
+        </el-table>
+      </div>
+    </el-dialog>
+  </div>
+</template>
+
+<script setup>
+import { computed, onMounted, ref } from 'vue'
+import { ElMessage } from 'element-plus'
+import { getEvalRuns, getMetrics, getTraces, runEval } from '@/api'
+
+const metrics = ref({})
+const traces = ref([])
+const evalRuns = ref([])
+const loadingMetrics = ref(false)
+const evaluating = ref(false)
+const evalVisible = ref(false)
+const evalResult = ref(null)
+
+const categoryRows = computed(() => {
+  const data = evalResult.value?.['按类别通过率'] || {}
+  return Object.entries(data).map(([category, rate]) => ({ category, rate }))
+})
+
+async function loadMetrics() {
+  loadingMetrics.value = true
+  try {
+    metrics.value = (await getMetrics()) || {}
+  } catch {
+    metrics.value = {}
+  } finally {
+    loadingMetrics.value = false
+  }
+}
+
+async function loadTraces() {
+  try {
+    const data = await getTraces(50)
+    traces.value = data?.traces || []
+  } catch {
+    traces.value = []
+  }
+}
+
+async function loadEvalRuns() {
+  try {
+    const data = await getEvalRuns()
+    evalRuns.value = data?.runs || []
+  } catch {
+    evalRuns.value = []
+  }
+}
+
+async function runEvaluation() {
+  evaluating.value = true
+  try {
+    const result = await runEval(20)
+    if (result?.error) {
+      ElMessage.error(result.error)
+      return
+    }
+    evalResult.value = result
+    evalVisible.value = true
+    await Promise.all([loadEvalRuns(), loadTraces(), loadMetrics()])
+  } catch {
+    // 拦截器已提示
+  } finally {
+    evaluating.value = false
+  }
+}
+
+onMounted(() => {
+  loadMetrics()
+  loadTraces()
+  loadEvalRuns()
+})
+</script>
+
+<style scoped>
+.head-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.stat-card small {
+  font-size: 13px;
+  color: var(--ink-4);
+  font-weight: 400;
+}
+
+.eval-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+
+.eval-head .rate {
+  font-size: 32px;
+  color: var(--success);
+}
+
+.eval-head p {
+  margin: 0 0 4px;
+}
+</style>

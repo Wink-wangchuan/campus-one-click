@@ -13,6 +13,8 @@ cli.py —— 后端命令行入口
   # 账号管理（登录身份就是从这里来的）
   python -m backend.cli user list
   python -m backend.cli user add <账号> --role 学生 --name 张俊楷 --dept 25级软件技术2班
+  python -m backend.cli user add teacher01 --role 教师 --name 李老师 --dept 信息与智能工程学院
+  python -m backend.cli user add worker01 --role 维修工 --name 维修师傅 --dept 后勤保障处
   python -m backend.cli user add hq --role 管理员 --name 后勤受理台 --dept 后勤保障处 --gen-password
   python -m backend.cli user passwd <账号>      # 交互式改密码（隐藏输入）
   python -m backend.cli user disable <账号>     # 停用（现有会话立即失效）
@@ -131,7 +133,7 @@ def _read_password(args, prompt="密码"):
 def cmd_user(args):
     """
     账号管理。这是"登录身份"的唯一来源 —— 页面上的身份开关已经取消，
-    学生/管理员都是这里的记录决定的（role 字段）。
+    学生/教师/维修工/管理员都是这里的记录决定的（role 字段）。
     """
     db.init_db()
     action = args.action

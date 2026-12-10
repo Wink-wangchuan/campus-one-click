@@ -387,6 +387,15 @@ def node_tool(state, tracer):
     repair = state.get("repair")
     options = repair or {}
 
+    # 业务网关要求"对话不建单"时，把报修意图引导到正式报修页：
+    # 工单统一由 Java 业务后端落库，避免两套工单表出现口径分歧。
+    if state.get("no_ticket") and state.get("intent") in ("repair", "photo_repair"):
+        state["answer"] = ("这类请求需要生成正式工单。请打开左侧「拍照报修」页面提交："
+                           "可以先上传故障照片，我会识别故障类型与紧急度，"
+                           "再生成工单并跟踪处理进度。")
+        state["branch"] = "guide_repair"
+        return
+
     # ---------- 拍照报修（"能看"这条链路）：把图像理解结果转成工单 ----------
     if state["intent"] == "photo_repair":
         v = state.get("vision") or {}
