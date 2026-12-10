@@ -2,7 +2,7 @@
   <main class="auth-page">
     <aside class="auth-aside">
       <div class="auth-brand">
-        <span class="brand-mark">办</span>
+        <img class="brand-mark" src="/logo.png" alt="校园办事通" />
         <span class="brand-text">
           <strong>校园办事通</strong>
           <small>ONE · CLICK · CAMPUS</small>
@@ -130,16 +130,15 @@ defineProps({
 }
 
 .brand-mark {
-  width: 36px;
-  height: 36px;
-  border-radius: 11px;
-  display: grid;
-  place-items: center;
-  font-size: 17px;
-  font-weight: 700;
-  color: #ffffff;
-  background: #2563eb;
-  box-shadow: 0 8px 20px rgba(37, 99, 235, 0.18);
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  display: block;
+  padding: 5px;
+  background: #ffffff;
+  border: 1px solid var(--line);
+  object-fit: contain;
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.07);
 }
 
 .brand-text {

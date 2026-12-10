@@ -2,7 +2,7 @@
   <div class="shell" :class="{ collapsed, mobile: isMobile }" :style="{ '--role-accent': accent }">
     <aside class="sidebar" :class="{ 'mobile-open': mobileOpen }">
       <div class="brand">
-        <span class="brand-mark">办</span>
+        <img class="brand-mark" src="/logo.png" alt="校园办事通" />
         <span class="brand-text">
           <strong>校园办事通</strong>
           <small>ONE · CLICK · CAMPUS</small>
@@ -297,17 +297,16 @@ onBeforeUnmount(() => {
 }
 
 .brand-mark {
-  width: 36px;
-  height: 36px;
+  width: 40px;
+  height: 40px;
   flex-shrink: 0;
   border-radius: 11px;
-  display: grid;
-  place-items: center;
-  font-size: 17px;
-  font-weight: 700;
-  color: #ffffff;
-  background: var(--role-accent);
-  box-shadow: 0 6px 16px rgba(37, 99, 235, 0.16);
+  display: block;
+  padding: 4px;
+  background: #ffffff;
+  border: 1px solid var(--line);
+  object-fit: contain;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.06);
 }
 
 .brand-text {
