@@ -68,6 +68,12 @@ const routes = [
         meta: { title: '账号审批', roles: ['管理员'] }
       },
       {
+        path: 'admin/roles',
+        name: 'AdminRoles',
+        component: () => import('@/views/admin/roles.vue'),
+        meta: { title: '角色与权限', roles: ['管理员'] }
+      },
+      {
         path: 'admin/ops',
         name: 'AdminOps',
         component: () => import('@/views/admin/ops.vue'),

@@ -35,6 +35,28 @@
       </div>
     </section>
 
+    <section class="access-card" :style="{ '--role-accent': access?.accent || '#38bdf8' }">
+      <div class="access-head">
+        <div>
+          <p class="access-eyebrow">ROLE ACCESS</p>
+          <h2>{{ role }}可用模块</h2>
+        </div>
+        <span class="access-scope">数据范围 · {{ access?.scope }}</span>
+      </div>
+      <div class="access-modules">
+        <span v-for="m in access?.modules || []" :key="m" class="module-chip">{{ m }}</span>
+      </div>
+      <div class="access-perms">
+        <span class="perm-label">权限点</span>
+        <span v-for="p in access?.permissions || []" :key="p.key" class="perm-chip">
+          <code>{{ p.key }}</code>{{ p.label }}
+        </span>
+        <span v-if="!(access?.permissions || []).length" class="perm-chip none">
+          无额外管理权限，仅可发起与查看本人事项
+        </span>
+      </div>
+    </section>
+
     <div class="dash-grid">
       <section class="card recent">
         <div class="card-title">
@@ -97,12 +119,14 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { getStats } from '@/api'
 import { useUserStore } from '@/store/user'
+import { ROLE_ACCESS } from '@/constants/access'
 
 const router = useRouter()
 const userStore = useUserStore()
 const user = computed(() => userStore.user || {})
 const role = computed(() => userStore.role)
 const isStudent = computed(() => userStore.isStudent)
+const access = computed(() => ROLE_ACCESS[role.value])
 
 const stats = ref({})
 const recent = ref([])
@@ -186,8 +210,8 @@ const quickEntries = computed(() => {
   return [
     { path: '/applications', title: '全部事项', desc: '全校事项追踪', icon: 'Collection' },
     { path: '/admin/users', title: '账号审批', desc: '审批与角色分配', icon: 'UserFilled' },
-    { path: '/admin/ops', title: '观测与评估', desc: '模型调用与评测', icon: 'Monitor' },
-    { path: '/services', title: '办事大厅', desc: '事项目录维护', icon: 'Grid' }
+    { path: '/admin/roles', title: '角色与权限', desc: '模块与权限矩阵', icon: 'Key' },
+    { path: '/admin/ops', title: '观测与评估', desc: '模型调用与评测', icon: 'Monitor' }
   ]
 })
 
@@ -397,6 +421,109 @@ onMounted(async () => {
   gap: 10px;
   font-size: 12.5px;
   color: var(--ink-2);
+}
+
+.access-card {
+  position: relative;
+  margin-top: 16px;
+  padding: 20px 22px;
+  border-radius: 18px;
+  border: 1px solid var(--line);
+  background:
+    linear-gradient(120deg, color-mix(in srgb, var(--role-accent) 10%, transparent), transparent 55%),
+    rgba(15, 24, 41, 0.78);
+  overflow: hidden;
+}
+
+.access-card::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 3px;
+  background: var(--role-accent);
+}
+
+.access-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.access-eyebrow {
+  margin: 0 0 6px;
+  font-family: 'JetBrains Mono', Consolas, monospace;
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  color: var(--role-accent);
+}
+
+.access-head h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.access-scope {
+  font-size: 12px;
+  color: var(--ink-3);
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.access-modules {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.module-chip {
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  color: var(--ink-1);
+  background: color-mix(in srgb, var(--role-accent) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--role-accent) 32%, transparent);
+}
+
+.access-perms {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--line-strong);
+}
+
+.perm-label {
+  font-size: 11.5px;
+  color: var(--ink-4);
+}
+
+.perm-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 7px;
+  font-size: 11.5px;
+  color: var(--ink-3);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--line);
+}
+
+.perm-chip code {
+  font-family: 'JetBrains Mono', Consolas, monospace;
+  font-size: 10.5px;
+  color: var(--role-accent);
+}
+
+.perm-chip.none {
+  color: var(--ink-4);
 }
 
 .step-idx {

@@ -1,6 +1,6 @@
 <template>
-  <div class="shell" :class="{ collapsed }">
-    <aside class="sidebar">
+  <div class="shell" :class="{ collapsed, mobile: isMobile }" :style="{ '--role-accent': accent }">
+    <aside class="sidebar" :class="{ 'mobile-open': mobileOpen }">
       <div class="brand">
         <span class="brand-mark">办</span>
         <span class="brand-text">
@@ -14,6 +14,7 @@
         <div>
           <strong>{{ role }}</strong>
           <span>{{ user.dept || '校园用户' }}</span>
+          <em>{{ access?.modules.length || 0 }} 模块 · {{ access?.permissions.length || 0 }} 权限点</em>
         </div>
       </div>
 
@@ -25,10 +26,15 @@
         text-color="#8ba0bf"
         active-text-color="#e9f1ff"
       >
-        <el-menu-item v-for="item in menus" :key="item.path" :index="item.path">
-          <el-icon><component :is="item.icon" /></el-icon>
-          <span>{{ item.title }}</span>
-        </el-menu-item>
+        <el-menu-item-group v-for="group in menuGroups" :key="group.label">
+          <template #title>
+            <span class="menu-group-title">{{ group.label }}</span>
+          </template>
+          <el-menu-item v-for="item in group.items" :key="item.path" :index="item.path">
+            <el-icon><component :is="item.icon" /></el-icon>
+            <span>{{ item.title }}</span>
+          </el-menu-item>
+        </el-menu-item-group>
       </el-menu>
 
       <div class="sidebar-foot">
@@ -36,18 +42,24 @@
           <span class="status-dot" :class="{ down: !aiUp }"></span>
           AI 引擎{{ aiUp ? '在线' : '离线' }}
         </div>
-        <span class="ver">v2.0 · 2026 ICT 创新赛</span>
+        <span class="ver">v2.1 · 2026 ICT 创新赛</span>
       </div>
     </aside>
+
+    <div v-if="mobileOpen" class="mobile-mask" @click="mobileOpen = false"></div>
 
     <div class="main">
       <header class="topbar">
         <div class="topbar-left">
-          <button class="collapse-btn" @click="collapsed = !collapsed">
-            <el-icon><Fold v-if="!collapsed" /><Expand v-else /></el-icon>
+          <button class="collapse-btn" @click="toggleSidebar">
+            <el-icon v-if="isMobile"><Menu /></el-icon>
+            <el-icon v-else><Fold v-if="!collapsed" /><Expand v-else /></el-icon>
           </button>
           <div class="title-block">
-            <h1>{{ route.meta.title || '工作台' }}</h1>
+            <div class="title-row">
+              <h1>{{ route.meta.title || '工作台' }}</h1>
+              <span class="role-badge">{{ role }}</span>
+            </div>
             <p>{{ role }}视角 · {{ user.name }}</p>
           </div>
         </div>
@@ -74,7 +86,11 @@
       </header>
 
       <main class="content">
-        <router-view />
+        <router-view v-slot="{ Component }">
+          <transition name="page" mode="out-in">
+            <component :is="Component" :key="route.path" />
+          </transition>
+        </router-view>
       </main>
     </div>
 
@@ -104,21 +120,26 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useUserStore } from '@/store/user'
 import { changePassword, health } from '@/api'
+import { ROLE_ACCESS } from '@/constants/access'
 
 const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
 const user = computed(() => userStore.user || {})
 const role = computed(() => userStore.role)
+const access = computed(() => ROLE_ACCESS[role.value])
+const accent = computed(() => access.value?.accent || '#38bdf8')
 
 const collapsed = ref(false)
 const aiUp = ref(false)
 const today = ref('')
+const isMobile = ref(false)
+const mobileOpen = ref(false)
 
 const applicationLabel = computed(() => {
   if (userStore.isCounselor) return '审批中心'
@@ -128,24 +149,26 @@ const applicationLabel = computed(() => {
 })
 
 const allMenus = computed(() => [
-  { path: '/dashboard', title: '工作台', icon: 'DataBoard' },
-  { path: '/assistant', title: '智能办事', icon: 'MagicStick', roles: ['学生'] },
-  { path: '/services', title: '办事大厅', icon: 'Grid' },
-  { path: '/applications', title: applicationLabel.value, icon: 'Tickets' },
-  { path: '/chat', title: '校园问答', icon: 'ChatDotRound' },
-  { path: '/knowledge', title: '办事指南', icon: 'Reading' },
-  { path: '/admin/users', title: '账号审批', icon: 'UserFilled', roles: ['管理员'] },
-  { path: '/admin/ops', title: '观测与评估', icon: 'Monitor', roles: ['管理员'] }
+  { group: '概览', path: '/dashboard', title: '工作台', icon: 'DataBoard' },
+  { group: '办事', path: '/assistant', title: '智能办事', icon: 'MagicStick', roles: ['学生'] },
+  { group: '办事', path: '/services', title: '办事大厅', icon: 'Grid' },
+  { group: '办事', path: '/applications', title: applicationLabel.value, icon: 'Tickets' },
+  { group: '智能', path: '/chat', title: '校园问答', icon: 'ChatDotRound' },
+  { group: '智能', path: '/knowledge', title: '办事指南', icon: 'Reading' },
+  { group: '治理', path: '/admin/users', title: '账号审批', icon: 'UserFilled', roles: ['管理员'] },
+  { group: '治理', path: '/admin/roles', title: '角色与权限', icon: 'Key', roles: ['管理员'] },
+  { group: '治理', path: '/admin/ops', title: '观测与评估', icon: 'Monitor', roles: ['管理员'] }
 ])
 
-const menus = computed(() =>
-  allMenus.value.filter((m) => !m.roles || m.roles.includes(role.value))
-)
-
-const activeMenu = computed(() => {
-  // 办事大厅里也是发起事项，保持菜单高亮在“办事大厅”
-  return route.path
+const menuGroups = computed(() => {
+  const order = ['概览', '办事', '智能', '治理']
+  const visible = allMenus.value.filter((m) => !m.roles || m.roles.includes(role.value))
+  return order
+    .map((label) => ({ label, items: visible.filter((m) => m.group === label) }))
+    .filter((g) => g.items.length)
 })
+
+const activeMenu = computed(() => route.path)
 
 const passwordVisible = ref(false)
 const passwordSaving = ref(false)
@@ -168,6 +191,20 @@ const passwordRules = {
       trigger: 'blur'
     }
   ]
+}
+
+function toggleSidebar() {
+  if (isMobile.value) {
+    mobileOpen.value = !mobileOpen.value
+  } else {
+    collapsed.value = !collapsed.value
+  }
+}
+
+function syncViewport() {
+  const mobile = window.matchMedia('(max-width: 760px)').matches
+  isMobile.value = mobile
+  if (!mobile) mobileOpen.value = false
 }
 
 function onCommand(command) {
@@ -203,7 +240,16 @@ function savePassword() {
   })
 }
 
+watch(
+  () => route.path,
+  () => {
+    mobileOpen.value = false
+  }
+)
+
 onMounted(async () => {
+  syncViewport()
+  window.addEventListener('resize', syncViewport)
   const now = new Date()
   today.value = `${now.getFullYear()}.${String(now.getMonth() + 1).padStart(2, '0')}.${String(
     now.getDate()
@@ -215,6 +261,10 @@ onMounted(async () => {
     aiUp.value = false
   }
 })
+
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', syncViewport)
+})
 </script>
 
 <style scoped>
@@ -224,11 +274,11 @@ onMounted(async () => {
 }
 
 .sidebar {
-  width: 238px;
+  width: 244px;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
-  background: linear-gradient(180deg, rgba(9, 16, 29, 0.96), rgba(6, 11, 21, 0.96));
+  background: linear-gradient(180deg, rgba(9, 16, 29, 0.97), rgba(6, 11, 21, 0.97));
   border-right: 1px solid var(--line);
   backdrop-filter: blur(22px);
   transition: width 0.2s ease;
@@ -236,7 +286,7 @@ onMounted(async () => {
 }
 
 .collapsed .sidebar {
-  width: 76px;
+  width: 78px;
 }
 
 .brand {
@@ -256,7 +306,7 @@ onMounted(async () => {
   font-size: 17px;
   font-weight: 700;
   color: #04121f;
-  background: linear-gradient(140deg, #38bdf8, #22d3ee 55%, #8b5cf6);
+  background: linear-gradient(140deg, #38bdf8, #22d3ee 55%, var(--role-accent));
   box-shadow: 0 8px 22px rgba(34, 211, 238, 0.3);
 }
 
@@ -291,15 +341,15 @@ onMounted(async () => {
   gap: 10px;
   border-radius: 12px;
   border: 1px solid var(--line);
-  background: rgba(56, 189, 248, 0.06);
+  background: color-mix(in srgb, var(--role-accent) 8%, transparent);
 }
 
 .role-card .role-dot {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--accent-2);
-  box-shadow: 0 0 10px rgba(34, 211, 238, 0.9);
+  background: var(--role-accent);
+  box-shadow: 0 0 10px var(--role-accent);
   flex-shrink: 0;
 }
 
@@ -315,12 +365,20 @@ onMounted(async () => {
   color: var(--ink-1);
 }
 
-.role-card span:last-child {
+.role-card span {
   font-size: 11px;
   color: var(--ink-4);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.role-card em {
+  margin-top: 2px;
+  font-style: normal;
+  font-size: 10px;
+  color: var(--role-accent);
+  opacity: 0.9;
 }
 
 .collapsed .role-card {
@@ -329,15 +387,31 @@ onMounted(async () => {
 
 .menu {
   border-right: none;
-  padding: 4px 12px;
+  padding: 0 12px;
   flex: 1;
+  overflow-y: auto;
+}
+
+.menu :deep(.el-menu-item-group__title) {
+  padding: 12px 10px 6px;
+}
+
+.menu-group-title {
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  color: var(--ink-4);
+  text-transform: uppercase;
+}
+
+.collapsed .menu :deep(.el-menu-item-group__title) {
+  display: none;
 }
 
 .menu :deep(.el-menu-item) {
-  height: 44px;
-  line-height: 44px;
-  border-radius: 11px;
-  margin-bottom: 4px;
+  height: 42px;
+  line-height: 42px;
+  border-radius: 10px;
+  margin-bottom: 3px;
   font-size: 13.5px;
   transition: background 0.16s ease, color 0.16s ease;
 }
@@ -347,8 +421,8 @@ onMounted(async () => {
 }
 
 .menu :deep(.el-menu-item.is-active) {
-  background: linear-gradient(90deg, rgba(56, 189, 248, 0.2), rgba(139, 92, 246, 0.12));
-  box-shadow: inset 2px 0 0 var(--accent);
+  background: color-mix(in srgb, var(--role-accent) 16%, transparent);
+  box-shadow: inset 2px 0 0 var(--role-accent);
   color: var(--ink-1);
 }
 
@@ -419,8 +493,14 @@ onMounted(async () => {
 }
 
 .collapse-btn:hover {
-  color: var(--accent);
-  border-color: rgba(56, 189, 248, 0.4);
+  color: var(--role-accent);
+  border-color: var(--role-accent);
+}
+
+.title-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
 }
 
 .title-block h1 {
@@ -428,6 +508,15 @@ onMounted(async () => {
   font-size: 16.5px;
   font-weight: 600;
   letter-spacing: 0.01em;
+}
+
+.role-badge {
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  color: var(--role-accent);
+  border: 1px solid color-mix(in srgb, var(--role-accent) 40%, transparent);
+  background: color-mix(in srgb, var(--role-accent) 10%, transparent);
 }
 
 .title-block p {
@@ -472,7 +561,7 @@ onMounted(async () => {
   font-weight: 600;
   font-size: 14px;
   color: #04121f;
-  background: linear-gradient(140deg, #38bdf8, #22d3ee);
+  background: linear-gradient(140deg, var(--role-accent), #22d3ee);
 }
 
 .user-meta {
@@ -497,16 +586,53 @@ onMounted(async () => {
   overflow: auto;
 }
 
+.mobile-mask {
+  display: none;
+}
+
 @media (max-width: 760px) {
   .sidebar {
-    width: 76px;
+    position: fixed;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    z-index: 60;
+    width: 250px;
+    transform: translateX(-100%);
+    transition: transform 0.24s ease;
+    box-shadow: 0 0 60px rgba(0, 0, 0, 0.6);
   }
 
-  .brand-text,
-  .role-card,
-  .sidebar-foot,
-  .menu :deep(.el-menu-item span) {
-    display: none;
+  .sidebar.mobile-open {
+    transform: none;
+  }
+
+  .collapsed .sidebar {
+    width: 250px;
+  }
+
+  .collapsed .brand-text,
+  .collapsed .role-card,
+  .collapsed .sidebar-foot,
+  .collapsed .menu :deep(.el-menu-item span) {
+    display: flex;
+  }
+
+  .collapsed .brand-text {
+    display: flex;
+  }
+
+  .collapsed .menu :deep(.el-menu-item span) {
+    display: inline;
+  }
+
+  .mobile-mask {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    background: rgba(2, 5, 10, 0.6);
+    backdrop-filter: blur(2px);
   }
 
   .topbar {

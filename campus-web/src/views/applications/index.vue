@@ -5,9 +5,18 @@
         <h1>{{ title }}</h1>
         <p>{{ subtitle }}</p>
       </div>
-      <el-button v-if="isStudent" type="primary" @click="router.push('/services')">
-        <el-icon><Plus /></el-icon> 发起事项
-      </el-button>
+      <div class="head-actions">
+        <el-input
+          v-model="keyword"
+          class="search"
+          placeholder="搜索编号 / 事项 / 申请人"
+          prefix-icon="Search"
+          clearable
+        />
+        <el-button v-if="isStudent" type="primary" @click="router.push('/services')">
+          <el-icon><Plus /></el-icon> 发起事项
+        </el-button>
+      </div>
     </div>
 
     <div class="filter-bar">
@@ -61,6 +70,23 @@
             <span class="tag cyan">{{ current.department }}</span>
           </div>
           <span class="mono">{{ current.appNo }}</span>
+        </div>
+
+        <div class="progress">
+          <div
+            v-for="(step, idx) in stepDefs"
+            :key="step.key"
+            class="progress-step"
+            :class="stepState(idx)"
+          >
+            <span class="progress-node">
+              <el-icon v-if="stepState(idx) === 'done'"><Check /></el-icon>
+              <el-icon v-else-if="stepState(idx) === 'error'"><Close /></el-icon>
+              <span v-else>{{ idx + 1 }}</span>
+            </span>
+            <span class="progress-label">{{ step.label }}</span>
+            <span v-if="idx < stepDefs.length - 1" class="progress-line"></span>
+          </div>
         </div>
 
         <div class="info-grid">
@@ -179,6 +205,7 @@ const isStudent = computed(() => userStore.isStudent)
 const applications = ref([])
 const services = ref([])
 const activeStatus = ref('全部')
+const keyword = ref('')
 const drawer = ref(false)
 const current = ref(null)
 
@@ -207,9 +234,47 @@ const subtitle = computed(() => {
 const statusTabs = ['全部', '待审批', '办理中', '已完成', '已驳回', '已撤销']
 
 const filtered = computed(() => {
-  if (activeStatus.value === '全部') return applications.value
-  return applications.value.filter((a) => a.status === activeStatus.value)
+  const kw = keyword.value.trim().toLowerCase()
+  return applications.value.filter((a) => {
+    const statusOk = activeStatus.value === '全部' || a.status === activeStatus.value
+    const kwOk =
+      !kw ||
+      a.serviceName.toLowerCase().includes(kw) ||
+      a.appNo.toLowerCase().includes(kw) ||
+      (a.ownerName || '').toLowerCase().includes(kw)
+    return statusOk && kwOk
+  })
 })
+
+const stepDefs = [
+  { key: 'submit', label: '提交申请' },
+  { key: 'approve', label: '辅导员审批' },
+  { key: 'handle', label: '办事员办结' }
+]
+
+const stepIndex = computed(() => {
+  const status = current.value?.status
+  if (status === '办理中') return 1
+  if (status === '已完成') return 2
+  if (status === '已驳回') return 1
+  if (status === '已撤销') return 0
+  return 0
+})
+
+function stepState(idx) {
+  const status = current.value?.status
+  if (status === '已撤销') {
+    return idx === 0 ? 'error' : 'wait'
+  }
+  if (status === '已驳回') {
+    if (idx < stepIndex.value) return 'done'
+    if (idx === stepIndex.value) return 'error'
+    return 'wait'
+  }
+  if (idx < stepIndex.value) return 'done'
+  if (idx === stepIndex.value) return status === '已完成' ? 'done' : 'active'
+  return 'wait'
+}
 
 const actionTip = computed(() => {
   if (action.value === 'approve') return '通过后事项将转交办事员办理。'
@@ -328,6 +393,17 @@ onMounted(async () => {
 </script>
 
 <style scoped>
+.head-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.search {
+  width: 240px;
+}
+
 .filter-bar {
   display: flex;
   flex-wrap: wrap;
@@ -444,6 +520,89 @@ onMounted(async () => {
   display: flex;
   flex-wrap: wrap;
   gap: 7px;
+}
+
+.progress {
+  display: flex;
+  align-items: flex-start;
+  margin-top: 22px;
+  padding: 16px 14px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--line);
+}
+
+.progress-step {
+  position: relative;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.progress-node {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 11.5px;
+  font-family: 'JetBrains Mono', Consolas, monospace;
+  color: var(--ink-4);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--line);
+  z-index: 1;
+}
+
+.progress-label {
+  font-size: 11.5px;
+  color: var(--ink-4);
+  white-space: nowrap;
+}
+
+.progress-line {
+  position: absolute;
+  top: 14px;
+  left: calc(50% + 18px);
+  right: calc(-50% + 18px);
+  height: 1px;
+  background: var(--line-strong);
+}
+
+.progress-step.done .progress-node {
+  color: #04121f;
+  background: linear-gradient(135deg, #38bdf8, #22d3ee);
+  border-color: transparent;
+}
+
+.progress-step.done .progress-label {
+  color: var(--ink-2);
+}
+
+.progress-step.done .progress-line {
+  background: linear-gradient(90deg, #38bdf8, rgba(56, 189, 248, 0.2));
+}
+
+.progress-step.active .progress-node {
+  color: var(--accent);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 4px rgba(56, 189, 248, 0.12);
+}
+
+.progress-step.active .progress-label {
+  color: var(--accent);
+}
+
+.progress-step.error .progress-node {
+  color: #fff;
+  background: rgba(251, 113, 133, 0.8);
+  border-color: transparent;
+}
+
+.progress-step.error .progress-label {
+  color: #fda4af;
 }
 
 .info-grid {
