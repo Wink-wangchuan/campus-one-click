@@ -56,11 +56,7 @@
             <el-icon v-else><Fold v-if="!collapsed" /><Expand v-else /></el-icon>
           </button>
           <div class="title-block">
-            <div class="title-row">
-              <h1>{{ route.meta.title || '工作台' }}</h1>
-              <span class="role-badge">{{ role }}</span>
-            </div>
-            <p>{{ role }}视角 · {{ user.name }}</p>
+            <h1>{{ route.meta.title || '工作台' }}</h1>
           </div>
         </div>
 
@@ -77,6 +73,7 @@
             </div>
             <template #dropdown>
               <el-dropdown-menu>
+                <el-dropdown-item command="profile">个人中心</el-dropdown-item>
                 <el-dropdown-item command="password">修改密码</el-dropdown-item>
                 <el-dropdown-item command="logout" divided>退出登录</el-dropdown-item>
               </el-dropdown-menu>
@@ -150,7 +147,8 @@ const applicationLabel = computed(() => {
 
 const allMenus = computed(() => [
   { group: '概览', path: '/dashboard', title: '工作台', icon: 'DataBoard' },
-  { group: '办事', path: '/assistant', title: '智能办事', icon: 'MagicStick', roles: ['学生'] },
+  { group: '概览', path: '/profile', title: '个人中心', icon: 'User' },
+  { group: '办事', path: '/assistant', title: '智能办事', icon: 'Compass', roles: ['学生'] },
   { group: '办事', path: '/services', title: '办事大厅', icon: 'Grid' },
   { group: '办事', path: '/applications', title: applicationLabel.value, icon: 'Tickets' },
   { group: '智能', path: '/chat', title: '校园问答', icon: 'ChatDotRound' },
@@ -213,6 +211,8 @@ function onCommand(command) {
       ElMessage.success('已退出登录')
       router.push('/login')
     })
+  } else if (command === 'profile') {
+    router.push('/profile')
   } else if (command === 'password') {
     passwordForm.value = { oldPassword: '', newPassword: '', confirm: '' }
     passwordVisible.value = true
@@ -495,32 +495,11 @@ onBeforeUnmount(() => {
   border-color: var(--role-accent);
 }
 
-.title-row {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-}
-
 .title-block h1 {
   margin: 0;
   font-size: 16.5px;
   font-weight: 600;
   letter-spacing: 0.01em;
-}
-
-.role-badge {
-  padding: 2px 9px;
-  border-radius: 999px;
-  font-size: 10.5px;
-  color: var(--role-accent);
-  border: 1px solid rgba(15, 23, 42, 0.08);
-  background: #f8fafc;
-}
-
-.title-block p {
-  margin: 3px 0 0;
-  font-size: 11.5px;
-  color: var(--ink-4);
 }
 
 .topbar-right {

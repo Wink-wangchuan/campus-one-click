@@ -32,6 +32,12 @@ const routes = [
         meta: { title: '工作台' }
       },
       {
+        path: 'profile',
+        name: 'Profile',
+        component: () => import('@/views/profile/index.vue'),
+        meta: { title: '个人中心' }
+      },
+      {
         path: 'assistant',
         name: 'Assistant',
         component: () => import('@/views/assistant/index.vue'),

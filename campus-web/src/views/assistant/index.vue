@@ -17,7 +17,7 @@
 
         <div class="console-body">
           <div v-if="!history.length" class="welcome">
-            <div class="welcome-icon"><el-icon><MagicStick /></el-icon></div>
+            <div class="welcome-icon"><el-icon><Compass /></el-icon></div>
             <h2>一句话，找到该办的事</h2>
             <p>例如：“我要开在读证明”“下学期想换宿舍”“校园卡丢了怎么补办”</p>
           </div>

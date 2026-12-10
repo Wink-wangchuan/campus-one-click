@@ -9,7 +9,7 @@
         </p>
         <div class="hero-actions">
           <el-button v-if="isStudent" type="primary" @click="router.push('/assistant')">
-            <el-icon><MagicStick /></el-icon> 一句话办事
+            一句话办事
           </el-button>
           <el-button @click="router.push('/services')">浏览办事大厅</el-button>
         </div>
@@ -185,7 +185,7 @@ const statCards = computed(() => {
 const quickEntries = computed(() => {
   if (userStore.isStudent) {
     return [
-      { path: '/assistant', title: '智能办事', desc: '一句话找到该办的事项', icon: 'MagicStick' },
+      { path: '/assistant', title: '智能办事', desc: '一句话找到该办的事项', icon: 'Compass' },
       { path: '/services', title: '办事大厅', desc: '9 类高频校园事项', icon: 'Grid' },
       { path: '/chat', title: '校园问答', desc: '政策与流程随时问', icon: 'ChatDotRound' },
       { path: '/knowledge', title: '办事指南', desc: '材料、时限、窗口', icon: 'Reading' }

@@ -54,8 +54,11 @@ public class AuthController {
     public Result<Map<String, Object>> me() {
         LoginUser user = SecurityUtils.current();
         Map<String, Object> data = new LinkedHashMap<>();
-        data.put("user", new UserVO(user.username(), user.name(), user.dept(), user.role(),
-                "active", "", "", ""));
+        var dbUser = authService.findByUsername(user.username());
+        data.put("user", dbUser != null
+                ? UserVO.from(dbUser)
+                : new UserVO(user.username(), user.name(), user.dept(), user.role(),
+                        "active", "", "", ""));
         data.put("permissions", user.permissions());
         return Result.success(data);
     }
