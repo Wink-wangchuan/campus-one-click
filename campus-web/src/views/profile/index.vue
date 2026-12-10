@@ -23,16 +23,6 @@
             @change="onAvatar"
           />
         </div>
-        <el-button
-          v-if="profile.avatar"
-          text
-          type="primary"
-          size="small"
-          class="remove-avatar"
-          @click="removeAvatarImage"
-        >
-          移除头像
-        </el-button>
         <h2>{{ profile.name || '校园用户' }}</h2>
         <p class="username">@{{ profile.username }}</p>
         <span class="tag cyan">{{ profile.role }}</span>
@@ -125,7 +115,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { changePassword, me, removeAvatar, uploadAvatar } from '@/api'
+import { changePassword, me, uploadAvatar } from '@/api'
 import { useUserStore } from '@/store/user'
 import { setUser } from '@/utils/auth'
 import { ROLE_ACCESS } from '@/constants/access'
@@ -259,16 +249,6 @@ function loadImage(src) {
   })
 }
 
-async function removeAvatarImage() {
-  try {
-    const updated = await removeAvatar()
-    applyUser(updated)
-    ElMessage.success('头像已移除')
-  } catch {
-    // 拦截器已提示
-  }
-}
-
 function submitPassword() {
   formRef.value.validate(async (valid) => {
     if (!valid || saving.value) return
@@ -367,10 +347,6 @@ onMounted(load)
 
 .avatar-input {
   display: none;
-}
-
-.remove-avatar {
-  margin-top: 2px;
 }
 
 .profile-card h2 {
