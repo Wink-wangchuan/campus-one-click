@@ -117,7 +117,7 @@ function submit() {
   padding: 14px 16px;
   border: 1px dashed var(--line-strong);
   border-radius: 12px;
-  background: rgba(56, 189, 248, 0.05);
+  background: #f8fafc;
 }
 
 .demo p {
@@ -135,7 +135,7 @@ function submit() {
 .chip {
   padding: 4px 11px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.04);
+  background: #ffffff;
   border: 1px solid var(--line);
   font-size: 12px;
   color: var(--ink-2);
@@ -144,7 +144,7 @@ function submit() {
 }
 
 .chip:hover {
-  border-color: rgba(56, 189, 248, 0.5);
+  border-color: rgba(37, 99, 235, 0.32);
   color: var(--accent);
 }
 </style>

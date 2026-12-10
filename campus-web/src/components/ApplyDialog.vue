@@ -271,7 +271,7 @@ async function submit() {
   gap: 14px;
   padding: 10px 12px;
   border-radius: 10px;
-  background: rgba(255, 255, 255, 0.03);
+  background: #f8fafc;
   border: 1px solid var(--line);
   margin-bottom: 8px;
 }

@@ -176,7 +176,7 @@ function onSubmitted() {
   min-height: 560px;
   border-radius: 18px;
   border: 1px solid var(--line);
-  background: rgba(13, 22, 38, 0.82);
+  background: rgba(255, 255, 255, 0.78);
   box-shadow: var(--shadow-1);
   overflow: hidden;
 }
@@ -195,8 +195,7 @@ function onSubmitted() {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--accent-2);
-  box-shadow: 0 0 10px rgba(34, 211, 238, 0.9);
+  background: var(--accent);
 }
 
 .console-tag {
@@ -231,8 +230,8 @@ function onSubmitted() {
   place-items: center;
   font-size: 28px;
   color: var(--accent);
-  background: linear-gradient(145deg, rgba(56, 189, 248, 0.16), rgba(139, 92, 246, 0.14));
-  border: 1px solid rgba(56, 189, 248, 0.24);
+  background: #eef4ff;
+  border: 1px solid #dbe7fc;
 }
 
 .welcome h2 {
@@ -263,16 +262,16 @@ function onSubmitted() {
 
 .bubble.user {
   align-self: flex-end;
-  color: #eaf8ff;
-  background: linear-gradient(135deg, rgba(14, 165, 233, 0.28), rgba(34, 211, 238, 0.16));
-  border: 1px solid rgba(56, 189, 248, 0.28);
+  color: #ffffff;
+  background: var(--accent);
+  border: 1px solid var(--accent);
 }
 
 .bubble.bot {
   align-self: flex-start;
   width: 100%;
   color: var(--ink-2);
-  background: rgba(255, 255, 255, 0.035);
+  background: #f8fafc;
   border: 1px solid var(--line);
 }
 
@@ -295,7 +294,7 @@ function onSubmitted() {
   gap: 14px;
   padding: 12px 14px;
   border-radius: 11px;
-  background: rgba(8, 15, 27, 0.6);
+  background: #ffffff;
   border: 1px solid var(--line);
 }
 
@@ -326,7 +325,7 @@ function onSubmitted() {
 .score {
   font-family: 'JetBrains Mono', Consolas, monospace;
   font-size: 12px;
-  color: var(--accent-2);
+  color: var(--accent);
 }
 
 .composer {
@@ -334,7 +333,7 @@ function onSubmitted() {
   gap: 10px;
   padding: 14px 16px;
   border-top: 1px solid var(--line);
-  background: rgba(8, 14, 25, 0.72);
+  background: rgba(255, 255, 255, 0.72);
 }
 
 .composer .el-textarea {
@@ -358,7 +357,7 @@ function onSubmitted() {
   padding: 10px 12px;
   border-radius: 10px;
   border: 1px solid var(--line);
-  background: rgba(255, 255, 255, 0.03);
+  background: #ffffff;
   color: var(--ink-2);
   font-size: 12.5px;
   cursor: pointer;
@@ -366,9 +365,9 @@ function onSubmitted() {
 }
 
 .tip-item:hover {
-  border-color: rgba(56, 189, 248, 0.42);
-  color: var(--ink-1);
-  background: rgba(56, 189, 248, 0.06);
+  border-color: rgba(37, 99, 235, 0.28);
+  color: var(--accent);
+  background: #f7f9ff;
 }
 
 .mini-flow {
@@ -386,14 +385,14 @@ function onSubmitted() {
 .mini-step span {
   font-family: 'JetBrains Mono', Consolas, monospace;
   font-size: 10.5px;
-  color: var(--accent-2);
+  color: var(--accent);
   width: 24px;
   height: 24px;
   border-radius: 7px;
   display: grid;
   place-items: center;
-  background: rgba(34, 211, 238, 0.08);
-  border: 1px solid rgba(34, 211, 238, 0.2);
+  background: #eef4ff;
+  border: 1px solid #dbe7fc;
   flex-shrink: 0;
 }
 

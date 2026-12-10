@@ -35,7 +35,7 @@
       </div>
     </section>
 
-    <section class="access-card" :style="{ '--role-accent': access?.accent || '#38bdf8' }">
+    <section class="access-card" :style="{ '--role-accent': access?.accent || '#2563eb' }">
       <div class="access-head">
         <div>
           <p class="access-eyebrow">ROLE ACCESS</p>
@@ -253,9 +253,9 @@ onMounted(async () => {
   border-radius: 20px;
   border: 1px solid var(--line);
   background:
-    radial-gradient(600px 240px at 88% 0%, rgba(139, 92, 246, 0.18), transparent 70%),
-    radial-gradient(560px 240px at 8% 100%, rgba(56, 189, 248, 0.14), transparent 72%),
-    rgba(13, 22, 38, 0.78);
+    radial-gradient(520px 220px at 92% 0%, rgba(37, 99, 235, 0.06), transparent 70%),
+    radial-gradient(480px 220px at 6% 100%, rgba(15, 118, 110, 0.05), transparent 72%),
+    rgba(255, 255, 255, 0.78);
   box-shadow: var(--shadow-1);
   margin-bottom: 18px;
   flex-wrap: wrap;
@@ -306,7 +306,7 @@ onMounted(async () => {
   padding: 6px 12px;
   border-radius: 999px;
   border: 1px solid var(--line);
-  background: rgba(255, 255, 255, 0.04);
+  background: #ffffff;
   font-size: 12px;
   color: var(--ink-3);
 }
@@ -322,10 +322,7 @@ onMounted(async () => {
   font-weight: 700;
   letter-spacing: -0.04em;
   line-height: 1;
-  background: linear-gradient(135deg, #7dd3fc, #a78bfa);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
+  color: var(--accent);
 }
 
 .hero-num small {
@@ -374,7 +371,7 @@ onMounted(async () => {
 }
 
 .recent-row:hover {
-  background: rgba(56, 189, 248, 0.05);
+  background: #f7f9ff;
 }
 
 .row-icon {
@@ -384,7 +381,7 @@ onMounted(async () => {
   border-radius: 10px;
   display: grid;
   place-items: center;
-  background: rgba(56, 189, 248, 0.1);
+  background: var(--accent-soft);
   color: var(--accent);
 }
 
@@ -430,8 +427,8 @@ onMounted(async () => {
   border-radius: 18px;
   border: 1px solid var(--line);
   background:
-    linear-gradient(120deg, color-mix(in srgb, var(--role-accent) 10%, transparent), transparent 55%),
-    rgba(15, 24, 41, 0.78);
+    linear-gradient(120deg, color-mix(in srgb, var(--role-accent) 6%, transparent), transparent 55%),
+    rgba(255, 255, 255, 0.78);
   overflow: hidden;
 }
 
@@ -470,7 +467,7 @@ onMounted(async () => {
   padding: 5px 11px;
   border-radius: 999px;
   border: 1px solid var(--line);
-  background: rgba(255, 255, 255, 0.03);
+  background: #ffffff;
 }
 
 .access-modules {
@@ -485,8 +482,8 @@ onMounted(async () => {
   border-radius: 999px;
   font-size: 12px;
   color: var(--ink-1);
-  background: color-mix(in srgb, var(--role-accent) 10%, transparent);
-  border: 1px solid color-mix(in srgb, var(--role-accent) 32%, transparent);
+  background: color-mix(in srgb, var(--role-accent) 6%, #ffffff);
+  border: 1px solid color-mix(in srgb, var(--role-accent) 22%, #ffffff);
 }
 
 .access-perms {
@@ -512,7 +509,7 @@ onMounted(async () => {
   border-radius: 7px;
   font-size: 11.5px;
   color: var(--ink-3);
-  background: rgba(255, 255, 255, 0.04);
+  background: #f8fafc;
   border: 1px solid var(--line);
 }
 
@@ -535,9 +532,9 @@ onMounted(async () => {
   place-items: center;
   font-family: 'JetBrains Mono', Consolas, monospace;
   font-size: 10.5px;
-  color: var(--accent-2);
-  background: rgba(34, 211, 238, 0.08);
-  border: 1px solid rgba(34, 211, 238, 0.2);
+  color: var(--accent);
+  background: #eef4ff;
+  border: 1px solid #dbe7fc;
 }
 
 @media (max-width: 980px) {
