@@ -12,11 +12,17 @@ public record UserVO(
         String rejectReason,
         String createdAt,
         String lastLoginAt,
-        String avatar
+        String avatar,
+        String gender,
+        String studentNo,
+        String className
 ) {
     public static UserVO from(SysUser u) {
         return new UserVO(u.getUsername(), u.getName(), u.getDept(), u.getRole(),
                 u.getStatus(), u.getRejectReason(), u.getCreatedAt(), u.getLastLoginAt(),
-                u.getAvatar() == null ? "" : u.getAvatar());
+                u.getAvatar() == null ? "" : u.getAvatar(),
+                u.getGender() == null ? "" : u.getGender(),
+                u.getStudentNo() == null ? "" : u.getStudentNo(),
+                u.getClassName() == null ? "" : u.getClassName());
     }
 }

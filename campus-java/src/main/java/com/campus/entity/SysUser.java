@@ -37,4 +37,13 @@ public class SysUser {
 
     /** 头像：256×256 JPEG 的 data URL，空串表示使用姓名首字 */
     private String avatar;
+
+    /** 性别：男 / 女 */
+    private String gender;
+
+    /** 学号（教职工为工号） */
+    private String studentNo;
+
+    /** 班级（学生） */
+    private String className;
 }

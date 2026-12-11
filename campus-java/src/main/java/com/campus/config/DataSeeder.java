@@ -43,12 +43,13 @@ public class DataSeeder implements CommandLineRunner {
 
     @Override
     public void run(String... args) {
-        ensureAvatarColumn();
+        ensureProfileColumns();
         migrateRoles();
         seedUser("student", "张同学", "信息工程学院", Roles.STUDENT);
         seedUser("counselor01", "李辅导员", "信息工程学院", Roles.COUNSELOR);
         seedUser("staff01", "王老师", "教务服务中心", Roles.STAFF);
         seedUser("admin", "系统管理员", "信息化办公室", Roles.ADMIN);
+        backfillProfiles();
 
         if (serviceMapper.selectCount(new LambdaQueryWrapper<>()) == 0) {
             seedServices();
@@ -58,13 +59,66 @@ public class DataSeeder implements CommandLineRunner {
         }
     }
 
-    private void ensureAvatarColumn() {
-        boolean hasAvatar = userMapper.tableInfo().stream()
-                .anyMatch(col -> "avatar".equals(String.valueOf(col.get("name"))));
-        if (!hasAvatar) {
+    private void ensureProfileColumns() {
+        if (!hasColumn("avatar")) {
             userMapper.addAvatarColumn();
             log.info("已为 sys_user 补充 avatar 列");
         }
+        if (!hasColumn("gender")) {
+            userMapper.addGenderColumn();
+            log.info("已为 sys_user 补充 gender 列");
+        }
+        if (!hasColumn("student_no")) {
+            userMapper.addStudentNoColumn();
+            log.info("已为 sys_user 补充 student_no 列");
+        }
+        if (!hasColumn("class_name")) {
+            userMapper.addClassNameColumn();
+            log.info("已为 sys_user 补充 class_name 列");
+        }
+    }
+
+    private boolean hasColumn(String name) {
+        return userMapper.tableInfo().stream()
+                .anyMatch(col -> name.equals(String.valueOf(col.get("name"))));
+    }
+
+    /** 旧库补全演示账号的性别、学号/工号、班级，已有值不覆盖 */
+    private void backfillProfiles() {
+        Map<String, String[]> profiles = new LinkedHashMap<>();
+        profiles.put("student", new String[]{"男", "2024010101", "24软件技术1班"});
+        profiles.put("counselor01", new String[]{"女", "T2019007", ""});
+        profiles.put("staff01", new String[]{"男", "S2018003", ""});
+        profiles.put("admin", new String[]{"女", "A2015001", ""});
+
+        for (Map.Entry<String, String[]> entry : profiles.entrySet()) {
+            SysUser user = userMapper.selectOne(new LambdaQueryWrapper<SysUser>()
+                    .eq(SysUser::getUsername, entry.getKey()));
+            if (user == null) {
+                continue;
+            }
+            boolean changed = false;
+            if (isBlank(user.getGender())) {
+                user.setGender(entry.getValue()[0]);
+                changed = true;
+            }
+            if (isBlank(user.getStudentNo())) {
+                user.setStudentNo(entry.getValue()[1]);
+                changed = true;
+            }
+            if (isBlank(user.getClassName()) && !entry.getValue()[2].isBlank()) {
+                user.setClassName(entry.getValue()[2]);
+                changed = true;
+            }
+            if (changed) {
+                userMapper.updateById(user);
+                log.info("已补全用户资料 {}", entry.getKey());
+            }
+        }
+    }
+
+    private boolean isBlank(String value) {
+        return value == null || value.isBlank();
     }
 
     private void migrateRoles() {

@@ -18,4 +18,13 @@ public interface SysUserMapper extends BaseMapper<SysUser> {
 
     @Update("ALTER TABLE sys_user ADD COLUMN avatar TEXT NOT NULL DEFAULT ''")
     int addAvatarColumn();
+
+    @Update("ALTER TABLE sys_user ADD COLUMN gender TEXT NOT NULL DEFAULT ''")
+    int addGenderColumn();
+
+    @Update("ALTER TABLE sys_user ADD COLUMN student_no TEXT NOT NULL DEFAULT ''")
+    int addStudentNoColumn();
+
+    @Update("ALTER TABLE sys_user ADD COLUMN class_name TEXT NOT NULL DEFAULT ''")
+    int addClassNameColumn();
 }

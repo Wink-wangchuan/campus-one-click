@@ -77,10 +77,10 @@ def _key_source(env_name: str, value: str) -> str:
     return "加密保险箱" if value else "未配置"
 
 
-# OpenAI 兼容接口配置。默认接入华为云 ModelArts MaaS（盘古 openPangu），
-# 也支持 MaaS 上的 DeepSeek/GLM、MiniMax、本地 vLLM —— 改 base_url 和 model 就能换模型，
+# OpenAI 兼容接口配置。生产环境默认接入移动云 Coding 端点的 MiniMax-M2.5，
+# 也支持华为云 ModelArts MaaS（盘古）、本地 vLLM —— 改 base_url 和 model 就能换模型，
 # 这一点和 AgentArts"自定义接入模型"是一致的。
-OPENAI_BASE_URL = os.environ.get("OPENAI_BASE_URL", "https://api.modelarts-maas.com/v2")
+OPENAI_BASE_URL = os.environ.get("OPENAI_BASE_URL", "https://zhenze-guangzhou8.cmecloud.cn/api/coding/v1")
 
 
 def _text_api_key() -> str:
@@ -96,13 +96,13 @@ def _text_api_key() -> str:
         return env_value
     if "modelarts-maas" in OPENAI_BASE_URL:
         return _secret_from_keybox("MAAS_API_KEY") or _secret_from_keybox("OPENAI_API_KEY")
-    return _secret_from_keybox("OPENAI_API_KEY")
+    return _secret_from_keybox("OPENAI_API_KEY") or _secret_from_keybox("MINIMAX_API_KEY")
 
 
 OPENAI_API_KEY = _text_api_key()
-OPENAI_MODEL = os.environ.get("OPENAI_MODEL", "openpangu-2.0-flash")
+OPENAI_MODEL = os.environ.get("OPENAI_MODEL", "MiniMax-M2.5")
 LLM_TEMPERATURE = 0.2      # 办事问答场景要稳，温度调低
-LLM_MAX_TOKENS = 600       # 回答长度上限
+LLM_MAX_TOKENS = 1000      # M2.5 会先输出 reasoning，给回答留足 token
 
 # ---------- 视觉模型（"能看"这一层）----------
 # 默认指向 OpenCode Go 的多模态接口；换华为云 MaaS / 本地 vLLM 只需改这两个环境变量。
