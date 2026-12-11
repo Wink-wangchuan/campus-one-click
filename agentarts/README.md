@@ -20,7 +20,7 @@
    - Base URL：`https://api.modelarts-maas.com/v2`
    - 模型名：`openpangu-2.0-flash`（可换 `openpangu-2.1-pro`、`deepseek-v4.1-flash-1017`、`glm-5.4`）
    - API Key：只在平台控制台填写，**不要写进本仓库或文档**。
-   - 自研版默认已切到该 MaaS 端点；MiniMax 密钥保留为备用。
+   - 自研版生产环境使用 MiniMax-M2.5（移动云 Coding 端点）；MaaS 盘古保留为可切换方案。
 
 > 控制台菜单名称可能随版本调整，以实际页面为准。
 

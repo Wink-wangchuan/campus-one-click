@@ -10,10 +10,20 @@
       </div>
 
       <div class="role-card">
-        <span class="role-dot"></span>
-        <div>
-          <strong>{{ role }}</strong>
-          <span>{{ user.dept || '校园用户' }}</span>
+        <div class="role-card-head">
+          <span class="role-avatar">
+            <img v-if="user.avatar" :src="user.avatar" alt="" />
+            <template v-else>{{ (user.name || '用').slice(0, 1) }}</template>
+          </span>
+          <div class="role-card-title">
+            <strong>{{ user.name || '校园用户' }}</strong>
+          </div>
+        </div>
+        <div class="role-card-info">
+          <div><span>性别</span><strong>{{ user.gender || '—' }}</strong></div>
+          <div><span>{{ deptLabel }}</span><strong>{{ user.dept || '—' }}</strong></div>
+          <div><span>{{ idLabel }}</span><strong>{{ user.studentNo || user.username || '—' }}</strong></div>
+          <div><span>{{ classLabel }}</span><strong>{{ classValue }}</strong></div>
         </div>
       </div>
 
@@ -60,7 +70,7 @@
         </div>
 
         <div class="topbar-right">
-          <div class="clock">{{ today }}</div>
+          <div class="clock">{{ clockText }}</div>
           <el-dropdown trigger="click" @command="onCommand">
             <div class="user-chip">
               <span class="avatar">
@@ -69,7 +79,6 @@
               </span>
               <div class="user-meta">
                 <strong>{{ user.name }}</strong>
-                <span>{{ role }}</span>
               </div>
               <el-icon><ArrowDown /></el-icon>
             </div>
@@ -136,9 +145,17 @@ const accent = computed(() => access.value?.accent || '#2563eb')
 
 const collapsed = ref(false)
 const aiUp = ref(false)
-const today = ref('')
+const clockText = ref('')
 const isMobile = ref(false)
 const mobileOpen = ref(false)
+
+const isStudentRole = computed(() => role.value === '学生')
+const deptLabel = computed(() => (isStudentRole.value ? '院系' : '部门'))
+const idLabel = computed(() => (isStudentRole.value ? '学号' : '工号'))
+const classLabel = computed(() => (isStudentRole.value ? '班级' : '角色'))
+const classValue = computed(() =>
+  isStudentRole.value ? user.value.className || '—' : role.value
+)
 
 const applicationLabel = computed(() => {
   if (userStore.isCounselor) return '审批中心'
@@ -249,13 +266,26 @@ watch(
   }
 )
 
+let clockTimer = null
+
+function updateClock() {
+  const now = new Date()
+  const week = ['日', '一', '二', '三', '四', '五', '六'][now.getDay()]
+  const date = `${now.getFullYear()}.${String(now.getMonth() + 1).padStart(2, '0')}.${String(
+    now.getDate()
+  ).padStart(2, '0')}`
+  const time = [now.getHours(), now.getMinutes(), now.getSeconds()]
+    .map((n) => String(n).padStart(2, '0'))
+    .join(':')
+  clockText.value = `${date} 周${week} ${time}`
+}
+
 onMounted(async () => {
   syncViewport()
   window.addEventListener('resize', syncViewport)
-  const now = new Date()
-  today.value = `${now.getFullYear()}.${String(now.getMonth() + 1).padStart(2, '0')}.${String(
-    now.getDate()
-  ).padStart(2, '0')}`
+  updateClock()
+  clockTimer = window.setInterval(updateClock, 1000)
+  userStore.refreshMe()
   try {
     const data = await health()
     aiUp.value = !!data?.ai?.up
@@ -266,6 +296,9 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('resize', syncViewport)
+  if (clockTimer) {
+    window.clearInterval(clockTimer)
+  }
 })
 </script>
 
@@ -335,40 +368,80 @@ onBeforeUnmount(() => {
 }
 
 .role-card {
-  margin: 0 14px 12px;
-  padding: 10px 12px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  border-radius: 12px;
+  margin: 0 14px 14px;
+  padding: 14px;
+  border-radius: 14px;
   border: 1px solid var(--line);
   background: #f8fafc;
 }
 
-.role-card .role-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--role-accent);
-  box-shadow: 0 0 10px var(--role-accent);
-  flex-shrink: 0;
+.role-card-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 
-.role-card div {
-  display: flex;
-  flex-direction: column;
-  line-height: 1.35;
+.role-avatar {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  overflow: hidden;
+  font-size: 15px;
+  font-weight: 700;
+  color: #ffffff;
+  background: var(--role-accent);
+}
+
+.role-avatar img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+}
+
+.role-card-title {
   min-width: 0;
 }
 
-.role-card strong {
-  font-size: 12.5px;
+.role-card-title strong {
+  display: block;
+  font-size: 14px;
   color: var(--ink-1);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.role-card span {
+.role-card-info {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.role-card-info > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.role-card-info span {
   font-size: 11px;
   color: var(--ink-4);
+  flex-shrink: 0;
+}
+
+.role-card-info strong {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--ink-2);
+  text-align: right;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -506,7 +579,9 @@ onBeforeUnmount(() => {
   font-family: 'JetBrains Mono', Consolas, monospace;
   font-size: 12px;
   color: var(--ink-4);
-  letter-spacing: 0.06em;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .user-chip {
@@ -552,11 +627,6 @@ onBeforeUnmount(() => {
 .user-meta strong {
   font-size: 13px;
   color: var(--ink-1);
-}
-
-.user-meta span {
-  font-size: 11px;
-  color: var(--ink-4);
 }
 
 .content {
