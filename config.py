@@ -47,10 +47,11 @@ HIT_THRESHOLD = 1.2
 TOP_K = 3
 
 # ---------- 模型接入参数 ----------
-# LLM_MODE 三种取值：
-#   "auto" -> 有 API Key 就用真实模型，没有就退回本地 Mock（离线可跑，方便开发调试）
-#   "mock" -> 强制使用本地 Mock 模型（不联网，演示流程用）
-#   "api"  -> 强制使用 OpenAI 兼容接口的真实模型
+# LLM_MODE 四种取值：
+#   "auto"      -> 有 API Key 就用真实模型，没有就退回本地 Mock（离线可跑，方便开发调试）
+#   "mock"      -> 强制使用本地 Mock 模型（不联网，演示流程用）
+#   "api"       -> 强制使用 OpenAI 兼容接口的真实模型
+#   "agentarts" -> 调用已发布到华为云 AgentArts 运行时的智能体（答辩/公网演示用）
 LLM_MODE = os.environ.get("LLM_MODE", "auto")
 
 
@@ -111,6 +112,25 @@ VISION_MODEL = os.environ.get("VISION_MODEL", "deepseek-v4-flash-vision-exp")
 VISION_API_KEY = os.environ.get("VISION_API_KEY") or _secret_from_keybox("VISION_API_KEY")
 VISION_KEY_SOURCE = _key_source("VISION_API_KEY", VISION_API_KEY)
 OPENAI_KEY_SOURCE = _key_source("OPENAI_API_KEY", OPENAI_API_KEY)
+
+# ---------- 华为云 AgentArts 运行时（"部署上线"这一环）----------
+# 为什么单独一段：赛题2 要求智能体最终部署在 AgentArts 上运行，而本项目又保留了
+# 本地/自有云模型作为断网兜底。两者用 LLM_MODE 一个开关切换，业务代码不动。
+#   平台地址：渠道管理里"API 调用"给出的网关域名（每个账号/运行时不同）
+#   运行时名：形如 agent-arts-xxxxxxxx，控制台"调用路径"里可复制
+#   API Key ：在 MaaS 侧创建，存环境变量或加密保险箱（keybox.py set AGENTARTS_API_KEY）
+# 注意：平台侧智能体自带提示词与知识库，切到这个模式后本地不再注入检索资料，
+#       否则会变成"本地检索 + 平台检索"的双重 RAG，答案反而更容易跑偏。
+AGENTARTS_ENDPOINT = os.environ.get(
+    "AGENTARTS_ENDPOINT",
+    "https://defaultgw-miztsy3bme.cn-southwest-2.huaweicloud-agentarts.com",
+).rstrip("/")
+AGENTARTS_RUNTIME = os.environ.get(
+    "AGENTARTS_RUNTIME", "agent-arts-be5cf2f0c54d4118bb97d03f2c1bcbce"
+)
+AGENTARTS_API_KEY = os.environ.get("AGENTARTS_API_KEY") or _secret_from_keybox("AGENTARTS_API_KEY")
+AGENTARTS_KEY_SOURCE = _key_source("AGENTARTS_API_KEY", AGENTARTS_API_KEY)
+AGENTARTS_TIMEOUT = int(os.environ.get("AGENTARTS_TIMEOUT", "60"))
 
 # ---------- 观测与成本估算参数 ----------
 # 中文大致 1 个 token ≈ 1.5 个汉字（粗略估算，用于本地观测面板；真实值以平台账单为准）

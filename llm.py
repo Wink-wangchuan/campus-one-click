@@ -21,11 +21,14 @@ llm.py —— 模型接入层
 
 import json
 import re
+import uuid
 import urllib.request
 import urllib.error
 
 from config import (LLM_MODE, OPENAI_BASE_URL, OPENAI_API_KEY, OPENAI_MODEL,
-                    LLM_TEMPERATURE, LLM_MAX_TOKENS)
+                    LLM_TEMPERATURE, LLM_MAX_TOKENS,
+                    AGENTARTS_ENDPOINT, AGENTARTS_RUNTIME, AGENTARTS_API_KEY,
+                    AGENTARTS_TIMEOUT)
 
 
 # ----------------------------------------------------------------------
@@ -176,7 +179,131 @@ class OpenAICompatLLM:
 
 
 # ----------------------------------------------------------------------
-# 三、工厂函数：按配置返回合适的模型实例
+# 三、AgentArts 平台智能体（"部署上线"之后走这条）
+# ----------------------------------------------------------------------
+# 接口来自官方《调用工作流/智能体》：POST /runtimes/{运行时名}/invocations
+#   Header  : Authorization: Bearer <API Key>
+#             x-hw-agentarts-session-id: <会话ID，自拟>
+#   Body    : 单智能体/多智能体传 {"query": "..."}；工作流传 {"inputs": {...}}
+#   Response: 由智能体自己决定，平台透传（常见为 {"answer": "..."}）
+# 所以这里对返回做了"宽容解析"：先找常见字段，找不到再把整个 JSON 里的第一段
+# 非空文本取出来——这样平台侧不管用什么字段名，本地都不至于解析失败。
+_ANSWER_KEYS = ("answer", "response", "output", "content", "text", "result", "message")
+
+
+def _deep_text(node, depth: int = 0) -> str:
+    """从任意 JSON 结构里挖出第一段非空文本（最多下钻 4 层，防止极端嵌套）。"""
+    if node is None or depth > 4:
+        return ""
+    if isinstance(node, str):
+        return node
+    if isinstance(node, (int, float)):
+        return str(node)
+    if isinstance(node, list):
+        for item in node:
+            text = _deep_text(item, depth + 1)
+            if text.strip():
+                return text
+        return ""
+    if isinstance(node, dict):
+        for key in _ANSWER_KEYS:            # 优先认常见字段名
+            if key in node:
+                text = _deep_text(node[key], depth + 1)
+                if text.strip():
+                    return text
+        for value in node.values():          # 兜底：按顺序找第一段文本
+            text = _deep_text(value, depth + 1)
+            if text.strip():
+                return text
+    return ""
+
+
+def _extract_answer(raw: str) -> str:
+    """把响应体转成纯文本：JSON 走宽容解析，非 JSON 原样返回。"""
+    body = raw.strip()
+    if not body:
+        return ""
+    try:
+        return _deep_text(json.loads(body))
+    except Exception:
+        return body
+
+
+def _parse_sse_text(raw: str) -> str:
+    """
+    流式响应（text/event-stream）解析：逐个 data: 分片取文本再拼接。
+    相邻重复分片会被去掉——部分实现会在每个分片里回传完整答案，硬拼会重复。
+    """
+    parts = []
+    for line in raw.splitlines():
+        line = line.strip()
+        if not line.startswith("data:"):
+            continue
+        chunk = line[len("data:"):].strip()
+        if not chunk or chunk == "[DONE]":
+            continue
+        text = _extract_answer(chunk) if chunk[0] in "{[" else chunk
+        if text and (not parts or text != parts[-1]):
+            parts.append(text)
+    return "".join(parts) if parts else _extract_answer(raw)
+
+
+class AgentArtsLLM:
+    """
+    调用华为云 AgentArts 运行时里已发布的智能体。
+
+    与 OpenAICompatLLM 的区别：
+      * 这里请求的是"智能体"而不是"模型"——提示词、知识库、工具编排都在平台侧，
+        所以本地传过去的只有用户问题，不再塞 system_prompt 和检索资料（避免双重 RAG）；
+      * 认证用 API Key（部署时选的入站认证方式），不是 MaaS 的模型 Key。
+
+    答辩口径：这一段代码就是"本地系统如何调用已部署上云的智能体"的证据。
+    """
+
+    def __init__(self, endpoint: str, runtime: str, api_key: str, timeout: int = 60):
+        self.endpoint = endpoint.rstrip("/")
+        self.runtime = runtime
+        self.api_key = api_key
+        self.timeout = timeout
+        self.name = f"agentarts:{runtime}"
+        # 会话 ID：同一进程内复用，平台侧可据此串起多轮对话
+        self.session_id = "campus-" + uuid.uuid4().hex[:24]
+
+    @property
+    def url(self) -> str:
+        return f"{self.endpoint}/runtimes/{self.runtime}/invocations"
+
+    def chat(self, system_prompt: str, user_prompt: str, context: str = "") -> str:
+        # 只发用户问题：平台侧智能体自带提示词与知识库（见 config 里的说明）
+        payload = {"query": user_prompt}
+        req = urllib.request.Request(
+            self.url,
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": "Bearer " + self.api_key,
+                "x-hw-agentarts-session-id": self.session_id,
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                content_type = resp.headers.get("Content-Type", "")
+                raw = resp.read().decode("utf-8", "replace")
+        except urllib.error.HTTPError as e:
+            # 401/403 多半是 Key 不对或没做入站认证；404 一般是运行时名或网关域名写错
+            raise RuntimeError(f"AgentArts 调用失败 HTTP {e.code}: {e.read()[:300]!r}")
+        except Exception as e:
+            raise RuntimeError(f"AgentArts 调用失败: {e}")
+
+        text = _parse_sse_text(raw) if "event-stream" in content_type else _extract_answer(raw)
+        if not text.strip():
+            raise RuntimeError(f"AgentArts 返回内容为空: {raw[:300]!r}")
+        return text.strip()
+
+
+# ----------------------------------------------------------------------
+# 四、工厂函数：按配置返回合适的模型实例
 # ----------------------------------------------------------------------
 _llm_instance = None
 
@@ -185,9 +312,10 @@ def get_llm():
     """
     返回全局唯一的模型实例（单例）。
     选择逻辑（对应 config.LLM_MODE）：
-      auto -> 配了 OPENAI_API_KEY 就用真实模型，否则用 Mock
-      mock -> 强制 Mock
-      api  -> 强制真实模型（没配 Key 会直接报错，方便及早发现问题）
+      auto      -> 配了 OPENAI_API_KEY 就用真实模型，否则用 Mock
+      mock      -> 强制 Mock
+      api       -> 强制真实模型（没配 Key 会直接报错，方便及早发现问题）
+      agentarts -> 调用 AgentArts 运行时里已发布的智能体（没配 Key 直接报错）
     """
     global _llm_instance
     if _llm_instance is not None:
@@ -196,6 +324,15 @@ def get_llm():
     mode = LLM_MODE.lower()
     if mode == "mock":
         _llm_instance = MockLLM()
+    elif mode == "agentarts":
+        if not AGENTARTS_API_KEY:
+            raise RuntimeError(
+                "LLM_MODE=agentarts 但没有 AGENTARTS_API_KEY："
+                "请设置环境变量，或用 python keybox.py set AGENTARTS_API_KEY 存入保险箱"
+            )
+        _llm_instance = AgentArtsLLM(
+            AGENTARTS_ENDPOINT, AGENTARTS_RUNTIME, AGENTARTS_API_KEY, AGENTARTS_TIMEOUT
+        )
     elif mode == "api":
         if not OPENAI_API_KEY:
             raise RuntimeError("LLM_MODE=api 但没有设置 OPENAI_API_KEY 环境变量")
@@ -211,4 +348,8 @@ def get_llm():
 def llm_mode_desc() -> str:
     """给观测面板和 README 用的一句话说明，方便答辩时讲清楚当前用的是哪个模型。"""
     llm = get_llm()
-    return f"{llm.name}（{'本地模拟' if isinstance(llm, MockLLM) else '真实模型'}）"
+    if isinstance(llm, MockLLM):
+        return f"{llm.name}（本地模拟）"
+    if isinstance(llm, AgentArtsLLM):
+        return f"{llm.name}（华为云 AgentArts 平台智能体）"
+    return f"{llm.name}（真实模型）"

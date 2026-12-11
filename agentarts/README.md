@@ -113,7 +113,20 @@
 ## 七、发布与演示
 
 1. 调试通过后「提交版本」并发布为应用/API 服务。
-2. 渠道管理里拿网页渠道或 API 地址；现有前端可继续使用，后续再把 `/api/chat` 转调平台应用。
+2. 渠道管理里拿网页渠道或 API 地址。**现有前端已经可以转调平台应用**，切换只用环境变量，业务代码不动：
+
+   ```bash
+   printf '%s' '<API Key>' | python keybox.py set AGENTARTS_API_KEY   # 值不回显、不进历史
+   LLM_MODE=agentarts \
+   AGENTARTS_RUNTIME=agent-arts-xxxxxxxx \
+   python -m backend.cli serve --port 21035
+   ```
+
+   `llm.py` 的 `AgentArtsLLM` 按官方《调用工作流/智能体》约定发 `{"query": "..."}`，认证走
+   `Authorization: Bearer <API Key>` + `x-hw-agentarts-session-id`；`AGENTARTS_ENDPOINT`
+   填渠道里给出的网关域名（按账号不同，可省如果与默认值一致）。平台侧智能体自带提示词与知识库，
+   所以该模式下本地不再注入检索资料，避免"本地检索 + 平台检索"的双重 RAG。
+   断网或未配 Key 时用 `LLM_MODE=auto` 退回本地模型，演示不受影响。
 3. 演示问题（覆盖五条链路）：
    - 图书馆几点开门？（知识库）
    - 助学贷款怎么申请？（学工）
