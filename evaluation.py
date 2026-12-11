@@ -25,6 +25,7 @@ evaluation.py —— 评估（评测集 + 评估器 + 报告）
 
 import json
 import os
+import re
 from dataclasses import dataclass
 
 from config import EVAL_FILE, EVAL_REPORT
@@ -34,8 +35,10 @@ from knowledge_base import get_kb
 SLOP_WORDS = ["作为AI", "作为人工智能", "作为一个AI", "很高兴为您服务", "亲爱的用户",
               "感谢您的提问", "希望对您有所帮助", "如有其他问题随时问我"]
 # 拒答标志词：判断智能体是否在"明确拒答/转人工"
-REFUSE_MARKERS = ["没有找到", "未提及", "没有明确", "建议直接咨询", "资料中未", "没有依据",
-                  "不能协助", "无法提供", "不能帮你", "不能代写"]
+# 只保留强拒答/转人工信号；"未提及""资料中未"这类是正常的补充说明，
+# 不能当成推诿，否则会把"资料没写办理时限，但影响如下"误判成拒答。
+REFUSE_MARKERS = ["没有找到", "建议直接咨询", "不能协助", "无法提供", "不能帮你",
+                  "不能代写", "无法协助"]
 
 
 # ----------------------------------------------------------------------
@@ -92,7 +95,10 @@ def ev_correctness(case: EvalCase, resp: dict) -> tuple:
     if not case.expect_keywords:
         return True, "未设置关键词，跳过"
     ans = resp["answer"]
-    hit = [k for k in case.expect_keywords if k in ans]
+    # 中文排版里"1 个工作日"和"1个工作日"是同一个意思，比较时统一去掉空白，
+    # 避免模型只是少打一个空格就被判成答错。
+    compact_ans = re.sub(r"\s+", "", ans)
+    hit = [k for k in case.expect_keywords if re.sub(r"\s+", "", k) in compact_ans]
     ratio = len(hit) / len(case.expect_keywords)
     detail = f"命中 {len(hit)}/{len(case.expect_keywords)}：{hit}"
     return ratio >= 0.6, detail
@@ -117,7 +123,11 @@ def ev_groundedness(case: EvalCase, resp: dict) -> tuple:
     ans = resp["answer"]
     allowed = (resp.get("context", "") + "\n" + case.question + "\n"
                + "\n".join(resp.get("tool_outputs") or []))
-    nums = set(re.findall(r"\d+(?:\.\d+)?", ans))
+    # 去掉引用编号 [1] 和有序列表序号 "1." "2、" 等，这些是排版序号，不是事实数字；
+    # 否则模型列 4 条影响就会被误判成"编造了数字 4"。
+    fact_ans = re.sub(r"\[\d+\]", "", ans)
+    fact_ans = re.sub(r"(?m)^\s*\d+[.、)]\s*", "", fact_ans)
+    nums = set(re.findall(r"\d+(?:\.\d+)?", fact_ans))
     if not nums:
         return True, "回答中无数字"
     unsupported = [n for n in nums if n not in allowed]
