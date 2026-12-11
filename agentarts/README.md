@@ -16,11 +16,15 @@
 1. 华为云账号完成实名认证。
 2. 控制台搜索「AgentArts / 智果」并开通服务（报名审核后一般有代金券/资源包，先确认代金券已到账）。
 3. 创建应用空间，记录区域与项目 ID。
-4. 在「模型」里确认可用模型：优先用平台预置模型；要直接调 MaaS 就用华为云 ModelArts MaaS（OpenAI 兼容）：
-   - Base URL：`https://api.modelarts-maas.com/v2`
-   - 模型名：`openpangu-2.0-flash`（可换 `openpangu-2.1-pro`、`deepseek-v4.1-flash-1017`、`glm-5.4`）
-   - API Key：只在平台控制台填写，**不要写进本仓库或文档**。
-   - 自研版生产环境使用 MiniMax-M2.5（移动云 Coding 端点）；MaaS 盘古保留为可切换方案。
+4. 模型：平台侧**当前只能用预置模型**。2026-12-11 实测：单智能体与工作流「大模型节点」的选择器都只列出
+   `available-model-services` 返回的 12 个 MaaS 模型；自定义模型（OpenAI 协议）可以建成，但不会出现在选择器里。
+   因此定为：
+   - **平台侧用预置 `DeepSeek-V4.1-Flash-1017`**（本次联调实际验证过，中文与工具调用够用）；
+   - **产线 `campus.nebulark.me` 继续用 `MiniMax-M2.5`**，行为不变；
+   - 自定义 provider `minimax-coding` 已按 OpenAI 协议接好
+     （Base_url `https://zhenze-guangzhou8.cmecloud.cn/api/coding/v1`，出站身份 `minimax-coding`），
+     平台放开选择器后可直接切换；两边差异用 `data/eval_cases.json` 的 20 条用例逐条对比。
+   - API Key 只在平台控制台填写，**不要写进本仓库或文档**。
 
 > 控制台菜单名称可能随版本调整，以实际页面为准。
 
