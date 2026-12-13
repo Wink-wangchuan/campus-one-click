@@ -72,6 +72,9 @@ CREATE TABLE IF NOT EXISTS tickets (
     source       TEXT DEFAULT 'text',       -- 来源：text 文字报修 / photo 拍照报修
     image_path   TEXT,                      -- 照片路径（拍照报修时有）
     vision_json  TEXT,                      -- 图像理解结果（结构化留存，便于复盘）
+    rating       INTEGER,                   -- 完工满意度 1-5（学生评价，未评价为 NULL）
+    rating_note  TEXT,                      -- 评价文字
+    rated_at     TEXT,                      -- 评价时间
     created_at   TEXT NOT NULL,
     updated_at   TEXT NOT NULL
 );

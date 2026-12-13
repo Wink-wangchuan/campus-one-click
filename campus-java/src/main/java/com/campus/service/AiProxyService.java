@@ -48,6 +48,15 @@ public class AiProxyService {
 
     public ResponseEntity<byte[]> forward(String method, String pathAndQuery, byte[] body,
                                           boolean disableTicket) {
+        return forward(method, pathAndQuery, body, disableTicket, null);
+    }
+
+    /**
+     * @param actor 需要按"终端用户"判权的请求（如报修照片）带上 "账号|角色"，
+     *              Python 侧据此做 owner 校验；为空则沿用内部管理员身份。
+     */
+    public ResponseEntity<byte[]> forward(String method, String pathAndQuery, byte[] body,
+                                          boolean disableTicket, String actor) {
         try {
             byte[] payload = body == null ? new byte[0] : body;
             if (disableTicket && payload.length > 0) {
@@ -57,6 +66,9 @@ public class AiProxyService {
                     .timeout(Duration.ofSeconds(timeoutSeconds))
                     .header("X-Campus-Internal", token)
                     .header("Content-Type", "application/json; charset=utf-8");
+            if (actor != null && !actor.isBlank()) {
+                builder.header("X-Campus-Actor", actor);
+            }
             if ("GET".equalsIgnoreCase(method)) {
                 builder.GET();
             } else if ("POST".equalsIgnoreCase(method)) {

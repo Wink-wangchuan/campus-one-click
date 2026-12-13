@@ -62,6 +62,24 @@ const routes = [
         meta: { title: '校园问答' }
       },
       {
+        path: 'repair',
+        name: 'Repair',
+        component: () => import('@/views/repair/index.vue'),
+        meta: { title: '拍照报修', roles: ['学生'] }
+      },
+      {
+        path: 'tickets',
+        name: 'Tickets',
+        component: () => import('@/views/tickets/index.vue'),
+        meta: { title: '我的工单' }
+      },
+      {
+        path: 'decision',
+        name: 'Decision',
+        component: () => import('@/views/decision/index.vue'),
+        meta: { title: '资格判定', roles: ['学生'] }
+      },
+      {
         path: 'knowledge',
         name: 'Knowledge',
         component: () => import('@/views/knowledge/index.vue'),

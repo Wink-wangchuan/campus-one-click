@@ -106,11 +106,21 @@ LLM_TEMPERATURE = 0.2      # 办事问答场景要稳，温度调低
 LLM_MAX_TOKENS = 1000      # M2.5 会先输出 reasoning，给回答留足 token
 
 # ---------- 视觉模型（"能看"这一层）----------
-# 默认指向 OpenCode Go 的多模态接口；换华为云 MaaS / 本地 vLLM 只需改这两个环境变量。
-VISION_BASE_URL = os.environ.get("VISION_BASE_URL", "https://opencode.ai/zen/go/v1")
-VISION_MODEL = os.environ.get("VISION_MODEL", "deepseek-v4-flash-vision-exp")
-VISION_API_KEY = os.environ.get("VISION_API_KEY") or _secret_from_keybox("VISION_API_KEY")
+# 默认走服务器本地 Ollama（OpenAI 兼容 /v1），照片不出内网。
+# 换华为云 MaaS / 云厂商视觉接口只需改这几个环境变量。
+# 本地 Ollama 不校验密钥，但 OpenAI 兼容层要求 Authorization 头非空，故给占位值。
+VISION_BASE_URL = os.environ.get("VISION_BASE_URL", "http://127.0.0.1:11434/v1")
+VISION_MODEL = os.environ.get("VISION_MODEL", "deepseek-v4-pro-qwen3.5-9b:latest")
+VISION_API_KEY = (os.environ.get("VISION_API_KEY")
+                  or _secret_from_keybox("VISION_API_KEY")
+                  or ("ollama" if VISION_BASE_URL.startswith("http://127.0.0.1") else ""))
 VISION_KEY_SOURCE = _key_source("VISION_API_KEY", VISION_API_KEY)
+# 兜底视觉模型：主模型超时/报错/给出非法结构时改用它再试一次，仍失败才降级为人工确认。
+# 为什么需要：deepseek-v4-pro-qwen3.5-9b 对同一张图多次识别结论不一致（实测「其他/水电/其他」），
+# 报修场景"识别错了直接建单"的代价远大于多调一次模型；qwen3-vl-8b 实测 3 次结果稳定。
+VISION_FALLBACK_MODEL = os.environ.get("VISION_FALLBACK_MODEL", "qwen3-vl-8b:latest")
+# 置信度低于此值就要求用户确认后再建单（原为 0.6：新模型对空白图恰好给 0.6，会漏掉确认）
+VISION_CONFIRM_THRESHOLD = float(os.environ.get("VISION_CONFIRM_THRESHOLD", "0.7"))
 OPENAI_KEY_SOURCE = _key_source("OPENAI_API_KEY", OPENAI_API_KEY)
 
 # ---------- 华为云 AgentArts 运行时（"部署上线"这一环）----------
@@ -119,8 +129,8 @@ OPENAI_KEY_SOURCE = _key_source("OPENAI_API_KEY", OPENAI_API_KEY)
 #   平台地址：渠道管理里"API 调用"给出的网关域名（每个账号/运行时不同）
 #   运行时名：形如 agent-arts-xxxxxxxx，控制台"调用路径"里可复制
 #   API Key ：在 MaaS 侧创建，存环境变量或加密保险箱（keybox.py set AGENTARTS_API_KEY）
-# 注意：平台侧智能体自带提示词与知识库，切到这个模式后本地不再注入检索资料，
-#       否则会变成"本地检索 + 平台检索"的双重 RAG，答案反而更容易跑偏。
+# 注意：知识检索、意图路由与回答生成全部在平台侧完成（2026-12-13 已调通），
+#       本地只负责业务动作（报修建单、资格判定、图像识别）与端侧权限。
 AGENTARTS_ENDPOINT = os.environ.get(
     "AGENTARTS_ENDPOINT",
     "https://defaultgw-miztsy3bme.cn-southwest-2.huaweicloud-agentarts.com",
@@ -130,7 +140,9 @@ AGENTARTS_RUNTIME = os.environ.get(
 )
 AGENTARTS_API_KEY = os.environ.get("AGENTARTS_API_KEY") or _secret_from_keybox("AGENTARTS_API_KEY")
 AGENTARTS_KEY_SOURCE = _key_source("AGENTARTS_API_KEY", AGENTARTS_API_KEY)
-AGENTARTS_TIMEOUT = int(os.environ.get("AGENTARTS_TIMEOUT", "60"))
+# 超时按"多智能体一跳"给：主控选子智能体 + 子工作流内部节点，2026-12-12 实测单条
+# 「选课什么时候开始？」约 49s、「助学贷款怎么申请？」约 112s，60s 会被本地主动掐断。
+AGENTARTS_TIMEOUT = int(os.environ.get("AGENTARTS_TIMEOUT", "180"))
 
 # ---------- 观测与成本估算参数 ----------
 # 中文大致 1 个 token ≈ 1.5 个汉字（粗略估算，用于本地观测面板；真实值以平台账单为准）

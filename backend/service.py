@@ -22,6 +22,7 @@ service.py —— 真实后端 HTTP 服务（标准库实现，零依赖）
     GET  /api/tickets?status=&limit=       工单列表
     GET  /api/tickets/<工单号>              工单详情（含状态流转）
     POST /api/tickets/<工单号>/status       改状态（已受理→派单中→已完工）
+    POST /api/tickets/<工单号>/rate         完工评价（1-5 星 + 文字，只评一次）
   智能体与观测
     POST /api/chat  {"question","image_path","profile"}  走完整智能体，trace 落库
     GET  /api/traces?limit=                最近调用链
@@ -764,11 +765,20 @@ class Handler(BaseHTTPRequestHandler):
 
         Java 业务网关（只部署在本机回环地址）携带 X-Campus-Internal 令牌调用内部接口时，
         直接视为内部管理员身份 —— 令牌由环境变量 CAMPUS_INTERNAL_TOKEN 注入，不进代码库。
+        例外：内部调用会带上终端用户身份 X-Campus-Actor（"账号|角色"），
+        用于数据归属（工单只看自己的、照片只给自己的）；没带才按内部管理员处理。
         """
         internal = os.environ.get("CAMPUS_INTERNAL_TOKEN", "")
         supplied = self.headers.get("X-Campus-Internal", "")
         if (internal and supplied and hmac.compare_digest(supplied, internal)
                 and self._client_ip() in ("127.0.0.1", "::1")):
+            actor = self.headers.get("X-Campus-Actor", "")
+            if actor:
+                user_id, _, code = actor.partition("|")
+                role = {"TEACHER": "教师", "WORKER": "维修工",
+                        "ADMIN": "管理员"}.get(code.upper(), "学生")
+                return {"user_id": user_id, "name": user_id, "role": role,
+                        "dept": "", "last_login_at": ""}
             return {"user_id": "internal-service", "name": "Java 业务网关",
                     "role": "管理员", "dept": "", "last_login_at": ""}
         return auth.current_user(auth.cookie_token(self.headers.get("Cookie", "")))
@@ -1019,6 +1029,13 @@ class Handler(BaseHTTPRequestHandler):
                 if not auth.can(user, "ticket.advance") and st != "已完工":
                     return self._json({"error": "维修工只能把派单中的工单标记为已完工"}, 403)
                 result = store.update_ticket_status(m.group(1).upper(), st, read_text(body, "note", 300))
+                return self._json(result, result.pop("http_status", 200))
+            m = re.fullmatch(r"/api/tickets/([\w\-]+)/rate", path)
+            if m:
+                # 完工评价：学生只能评自己的单；受理台/管理员可代评（口径留痕）
+                result = store.rate_ticket(
+                    m.group(1), read_int(body.get("score"), "score", 1, 5),
+                    read_text(body, "note", 200), owner_id=ticket_scope(user))
                 return self._json(result, result.pop("http_status", 200))
             if path == "/api/eval":
                 if not auth.can(user, "ops.view"):

@@ -261,20 +261,64 @@ def list_tickets(status: str = None, limit: int = 50, category: str = None,
 
 
 def ticket_stats(owner_id: str = None) -> dict:
-    """工单统计：按状态、按类型、今日新增——状态页和答辩指标都用它。"""
-    scope = " WHERE owner_id=?" if owner_id is not None else ""
+    """工单统计：按状态、按类型、今日新增、满意度、平均处理时长。"""
+    scope = " AND owner_id=?" if owner_id is not None else ""
     args = (owner_id,) if owner_id is not None else ()
     by_status = {r["status"]: r["n"] for r in db.query(
-        "SELECT status,COUNT(*) AS n FROM tickets" + scope + " GROUP BY status", args)}
+        "SELECT status,COUNT(*) AS n FROM tickets WHERE 1=1" + scope + " GROUP BY status", args)}
     by_cat = {r["category"]: r["n"] for r in db.query(
-        "SELECT category,COUNT(*) AS n FROM tickets" + scope + " GROUP BY category ORDER BY n DESC", args)}
+        "SELECT category,COUNT(*) AS n FROM tickets WHERE 1=1" + scope
+        + " GROUP BY category ORDER BY n DESC", args)}
     today = datetime.now().strftime("%Y-%m-%d")
     totals = db.query_one("SELECT COUNT(*) AS total, COUNT(CASE WHEN created_at LIKE ? THEN 1 END) AS today,"
-                          " COUNT(CASE WHEN source='photo' THEN 1 END) AS photos FROM tickets" + scope,
-                          (today + "%", *args))
+                          " COUNT(CASE WHEN source='photo' THEN 1 END) AS photos FROM tickets"
+                          " WHERE 1=1" + scope, (today + "%", *args))
+    # 满意度：只统计已评价的工单，未评价的不拉低均值
+    rated = db.query_one("SELECT COUNT(rating) AS n, AVG(rating) AS avg FROM tickets"
+                         " WHERE rating IS NOT NULL" + scope, args)
+    # 平均处理时长：从建单到"已完工"那条流转记录，按分钟
+    handled = db.query_one(
+        "SELECT AVG((julianday(e.created_at) - julianday(t.created_at)) * 1440.0) AS m,"
+        " COUNT(*) AS n FROM tickets t JOIN ticket_events e ON e.ticket_id = t.ticket_id"
+        " AND e.new_status = '已完工' AND e.id = (SELECT MIN(id) FROM ticket_events"
+        " WHERE ticket_id = t.ticket_id AND new_status = '已完工')"
+        " WHERE t.status = '已完工'" + scope.replace("owner_id", "t.owner_id"), args)
+    avg_min = handled.get("m")
     return {"总数": totals["total"], "今日新增": totals["today"], "按状态": by_status, "按类型": by_cat,
             "拍照报修数": totals["photos"],
-            "平均每单响应时长": "由后勤系统回填（演示环境为流程示例）"}
+            "已评价数": rated["n"] or 0,
+            "满意度": round(rated["avg"], 2) if rated["avg"] is not None else None,
+            "平均处理时长分钟": round(avg_min, 1) if avg_min is not None else None,
+            "已完工单数": handled.get("n") or 0}
+
+
+def rate_ticket(ticket_id: str, score: int, note: str = "", owner_id: str = None) -> dict:
+    """
+    完工评价：只有已完工的工单能评，且只评一次。
+    评分写回 tickets，同时在 ticket_events 留一条痕迹，答辩时能说明"数据是闭环的"。
+    """
+    ticket_id = (ticket_id or "").strip().upper()
+    if not 1 <= int(score) <= 5:
+        return {"ok": False, "error": "评分需在 1 到 5 之间", "http_status": 400}
+    with db.tx(immediate=True) as conn:
+        sql, args = "SELECT status,rating FROM tickets WHERE ticket_id=?", [ticket_id]
+        if owner_id is not None:
+            sql += " AND owner_id=?"
+            args.append(owner_id)
+        cur = conn.execute(sql, tuple(args)).fetchone()
+        if not cur:
+            return {"ok": False, "error": f"工单 {ticket_id} 不存在", "http_status": 404}
+        if cur["status"] != "已完工":
+            return {"ok": False, "error": "工单完工后才能评价", "http_status": 409}
+        if cur["rating"] is not None:
+            return {"ok": False, "error": "该工单已评价过", "http_status": 409}
+        ts = now()
+        conn.execute("UPDATE tickets SET rating=?,rating_note=?,rated_at=?,updated_at=?"
+                     " WHERE ticket_id=?", (int(score), note or "", ts, ts, ticket_id))
+        conn.execute("INSERT INTO ticket_events(ticket_id,old_status,new_status,note,created_at)"
+                     " VALUES(?,?,?,?,?)", (ticket_id, "已完工", "已完工",
+                                            f"学生评价 {int(score)} 星" + (f"：{note}" if note else ""), ts))
+    return {"ok": True, "ticket_id": ticket_id, "rating": int(score), "rated_at": ts}
 
 
 TICKET_TRANSITIONS = {

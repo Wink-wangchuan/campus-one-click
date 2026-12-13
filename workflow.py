@@ -357,11 +357,21 @@ def node_llm(state, tracer):
     大模型节点：只有走 knowledge 分支才会执行。
     把系统提示词 + 检索到的资料 + 用户问题交给模型，产出回答。
     """
-    from llm import get_llm
+    from llm import get_llm, fallback_llm
     llm = get_llm()
     system_prompt = state.get("system_prompt", "你是校园办事助手，回答要准确、简洁、口语化。")
     context = state["context"]
-    answer = llm.chat(system_prompt, state["question"], context)
+    used = getattr(llm, "name", "llm")
+    try:
+        answer = llm.chat(system_prompt, state["question"], context)
+    except Exception as exc:
+        # 平台侧（AgentArts 运行时）超时或鉴权失败时回落到本地模型，
+        # 演示不能因为平台抖动直接 500；回落事实会写进 trace，便于复盘。
+        fb = fallback_llm()
+        if fb is None:
+            raise
+        answer = fb.chat(system_prompt, state["question"], context)
+        used = fb.name + "（平台不可用回落）"
     state["answer"] = answer
     # 登记 token 消耗（观测与成本治理）
     tracer.count_llm(prompt_text=system_prompt + context + state["question"],
@@ -373,6 +383,7 @@ def node_llm(state, tracer):
     ]
     if tracer.spans:
         tracer.spans[-1]["attrs"]["answer_len"] = len(answer)
+        tracer.spans[-1]["attrs"]["llm"] = used
 
 
 def node_tool(state, tracer):

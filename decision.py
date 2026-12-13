@@ -138,6 +138,27 @@ def guess_keyword(question: str) -> str:
     return ""
 
 
+# 资助类主题词：问到这些时只评估「资助」类政策，不把转专业/毕业审核也算进"待确认"——
+# 画像里本来就只描述了家庭经济与成绩，拿它去判学籍异动只会凭空多出无关的追问项。
+_AID_WORDS = ["资助", "奖助", "补助", "助学", "困难", "贫困", "能报哪", "能申请哪些",
+              "能拿", "补助金", "勤工助学", "能申请什么"]
+
+
+def guess_category(question: str) -> str:
+    """
+    判断该限定到哪个政策类别。返回 "资助" / "办事" / ""（不限）。
+
+    为什么需要它：evaluate_all 在不限类别时会把全部 6 条政策都判一遍，
+    于是"我能申请哪些资助"会连带把"转专业资格""毕业资格审核"列进待确认清单，
+    用户看到一堆与自己无关的追问。限定类别后，追问就只围绕用户真正在问的事。
+    """
+    if any(w in question for w in _AID_WORDS):
+        return "资助"
+    if any(w in question for w in ["转专业", "毕业", "学籍", "休学", "复学"]):
+        return "办事"
+    return ""
+
+
 # ----------------------------------------------------------------------
 # 二、决策子智能体的处理入口
 # ----------------------------------------------------------------------
@@ -167,7 +188,8 @@ def decide(question: str, profile: dict = None) -> dict:
         prof.setdefault(k, v)
 
     kw = guess_keyword(question)
-    result = evaluate_all(prof, keyword=kw)
+    cat = "" if kw else guess_category(question)
+    result = evaluate_all(prof, keyword=kw, category=cat)
     answer = render_advice(result, prof)
 
     # 收集出处（每条结论都要有出处，评估器会检查这一项）

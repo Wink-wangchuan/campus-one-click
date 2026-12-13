@@ -54,6 +54,19 @@ export const getMetrics = () => request.get('/ai/metrics')
 export const getEvalRuns = () => request.get('/ai/eval/runs')
 export const runEval = (limit = 20) => request.post('/ai/eval', { limit })
 
+// ---------- 拍照报修 / 工单 / 资格判定 ----------
+export const aiCreateTicket = (data) => request.post('/ai/tickets', data)
+export const aiTickets = (params) => request.get('/ai/tickets', { params })
+export const aiTicket = (ticketId) => request.get(`/ai/tickets/${ticketId}`)
+export const aiTicketStatus = (ticketId, data) =>
+  request.post(`/ai/tickets/${ticketId}/status`, data)
+export const aiTicketRate = (ticketId, data) =>
+  request.post(`/ai/tickets/${ticketId}/rate`, data)
+export const aiDecision = (data) => request.post('/ai/decision', data)
+export const aiPolicies = () => request.get('/ai/policies')
+export const aiUploadBlob = (filename) =>
+  request.get(`/ai/uploads/${filename}`, { responseType: 'blob' })
+
 // 材料照片需要带 JWT 取回，转成浏览器可直接展示的 blob 地址
 export const fetchUploadBlob = (imageUrl) =>
   request.get(imageUrl.replace(/^\/api/, ''), { responseType: 'blob' })

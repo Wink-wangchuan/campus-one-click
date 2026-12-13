@@ -104,11 +104,12 @@ def _fmt(v) -> str:
 # ----------------------------------------------------------------------
 # 三、批量判定：一次算清"能报哪些、差什么、什么时候交、有没有冲突"
 # ----------------------------------------------------------------------
-def evaluate_all(profile: dict, keyword: str = "") -> dict:
+def evaluate_all(profile: dict, keyword: str = "", category: str = "") -> dict:
     """
     对画像做一次完整评估。参数：
       profile —— 个人情况字典
       keyword —— 可选，限定只评估名字里含该关键词的政策（比如用户只问"奖学金"）
+      category —— 可选，限定只评估该类别下的政策（"资助" / "办事"）
 
     返回：
       {
@@ -122,6 +123,8 @@ def evaluate_all(profile: dict, keyword: str = "") -> dict:
     """
     data = load_policies()
     policies = data["policies"]
+    if category:
+        policies = [p for p in policies if p.get("category", "") == category]
     if keyword:
         policies = [p for p in policies if keyword in p["name"] or keyword in p.get("category", "")]
 

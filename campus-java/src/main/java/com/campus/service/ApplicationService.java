@@ -247,6 +247,15 @@ public class ApplicationService {
                 .eq(Application::getOwnerId, user.username())) > 0;
     }
 
+    /** 这张图是不是事项材料（是 → 按事项规则判权；不是 → 可能是报修照片，交给 Python 按 owner 判） */
+    public boolean isMaterial(String filename) {
+        if (filename == null || filename.isBlank()) {
+            return false;
+        }
+        return applicationMapper.selectCount(new LambdaQueryWrapper<Application>()
+                .like(Application::getMaterialsJson, filename)) > 0;
+    }
+
     // ==================== 内部 ====================
 
     private Application require(String appNo) {

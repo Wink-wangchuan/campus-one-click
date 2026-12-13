@@ -92,7 +92,8 @@ def init_db(verbose: bool = False) -> dict:
     with tx(immediate=True) as conn:
         # Existing deployments keep their rows. Historical records have no known owner.
         for table, columns in {
-            "tickets": {"owner_id": "TEXT", "request_id": "TEXT"},
+            "tickets": {"owner_id": "TEXT", "request_id": "TEXT",
+                        "rating": "INTEGER", "rating_note": "TEXT", "rated_at": "TEXT"},
             "uploads": {"owner_id": "TEXT", "vision_json": "TEXT"},
             "users": {"status": "TEXT NOT NULL DEFAULT 'active'"},
         }.items():
