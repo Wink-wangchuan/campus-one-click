@@ -375,7 +375,12 @@ def list_traces(limit: int = 50) -> list:
                     (int(limit),))
     for r in rows:
         r["tools"] = json.loads(r.pop("tools_json") or "[]")
-        r.pop("spans_json", None)          # 列表里不带明细，避免响应过大
+        # 只返回路由摘要。旧记录没有 provider 时保留未知状态。
+        spans = json.loads(r.pop("spans_json") or "[]")
+        attrs = next((s.get("attrs") or {} for s in spans if s.get("name") == "大模型节点"), {})
+        r["provider"] = attrs.get("provider", "" if attrs else "local")
+        r["workflow"] = attrs.get("workflow", "")
+        r["degraded"] = bool(attrs.get("degraded"))
     return rows
 
 

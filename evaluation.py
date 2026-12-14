@@ -121,7 +121,10 @@ def ev_groundedness(case: EvalCase, resp: dict) -> tuple:
     if resp.get("branch") != "knowledge":
         return True, f"{resp.get('branch', '非知识库')}分支：内容来自工具/策略/模板，不做资料幻觉判定"
     ans = resp["answer"]
-    allowed = (resp.get("context", "") + "\n" + case.question + "\n"
+    # 平台没有回传检索原文时，用本地匹配片段做独立核对，不当作云端引用。
+    cloud = resp.get("provider") == "agentarts"
+    evidence = resp.get("verification_context" if cloud else "context", "")
+    allowed = (evidence + "\n" + case.question + "\n"
                + "\n".join(resp.get("tool_outputs") or []))
     # 去掉引用编号 [1] 和有序列表序号 "1." "2、" 等，这些是排版序号，不是事实数字；
     # 否则模型列 4 条影响就会被误判成"编造了数字 4"。
@@ -130,7 +133,11 @@ def ev_groundedness(case: EvalCase, resp: dict) -> tuple:
     nums = set(re.findall(r"\d+(?:\.\d+)?", fact_ans))
     if not nums:
         return True, "回答中无数字"
-    unsupported = [n for n in nums if n not in allowed]
+    allowed_numbers = set(re.findall(r"\d+(?:\.\d+)?", allowed))
+    unsupported = sorted(nums - allowed_numbers)
+    if cloud:
+        return not unsupported, (f"本地指南与问题未能核对数字 {unsupported}，需复核云端原文"
+                                 if unsupported else "回答中的数字可由本地指南或问题独立核对")
     detail = (f"数字 {len(nums)} 个，其中 {len(unsupported)} 个无依据：{unsupported}"
               if unsupported else f"全部 {len(nums)} 个数字均可在资料/工具结果中找到依据")
     return len(unsupported) == 0, detail

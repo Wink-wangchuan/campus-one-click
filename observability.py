@@ -36,6 +36,7 @@ import os
 import time
 from contextlib import contextmanager
 from datetime import datetime
+from uuid import uuid4
 
 from config import (TRACE_FILE, CHARS_PER_TOKEN, PRICE_PER_1K_PROMPT,
                     PRICE_PER_1K_COMPLETION)
@@ -79,7 +80,9 @@ class Tracer:
     """
 
     def __init__(self, question: str):
-        self.trace_id = "t-" + datetime.now().strftime("%Y%m%d-%H%M%S-") + f"{int(time.time()*1000) % 1000:03d}"
+        # 保留按时间查找的前缀，避免不同进程在同一毫秒内生成相同的记录主键。
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")[:-3]
+        self.trace_id = f"t-{stamp}-{uuid4().hex[:12]}"
         self.question = question
         self.spans = []
         self._stack = []          # 用于判断 span 的父子关系

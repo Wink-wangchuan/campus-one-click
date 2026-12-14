@@ -30,7 +30,7 @@ from dataclasses import dataclass
 
 from knowledge_base import get_kb
 from plugins import call_tool, TOOLS
-from config import HIT_THRESHOLD
+from config import HIT_THRESHOLD, LLM_MODE
 from vision_plugin import analyze_fault_image          # 图像理解（"能看"）
 from decision import decide as run_decision            # 政策规则推理（"能算"）
 
@@ -344,7 +344,8 @@ def node_judge(state, tracer):
         state["branch"] = "ask_confirm" if v.get("need_confirm") else "vision_ok"
     elif state["intent"] in ("repair", "query_ticket"):
         state["branch"] = "tool"             # 动作意图优先
-    elif state["hit"]:
+    elif state["hit"] or LLM_MODE.lower() == "agentarts":
+        # 平台有自己的检索与会话上下文，追问可能没有本地关键词。
         state["branch"] = "knowledge"
     else:
         state["branch"] = "fallback"
@@ -357,33 +358,54 @@ def node_llm(state, tracer):
     大模型节点：只有走 knowledge 分支才会执行。
     把系统提示词 + 检索到的资料 + 用户问题交给模型，产出回答。
     """
-    from llm import get_llm, fallback_llm
+    from llm import AgentArtsLLM, MockLLM, get_llm, fallback_llm
     llm = get_llm()
+    question = state["question"]
     system_prompt = state.get("system_prompt", "你是校园办事助手，回答要准确、简洁、口语化。")
     context = state["context"]
-    used = getattr(llm, "name", "llm")
+    attrs = tracer.spans[-1]["attrs"] if tracer.spans else {}
+    if isinstance(llm, AgentArtsLLM):
+        try:
+            reply = llm.invoke(question, state.get("session_id", ""))
+        except RuntimeError:
+            state["degraded"] = True
+            attrs.update(degraded=True, provider="local")
+            if not state["hit"]:
+                # 没有本地依据时禁止把追问交给无会话记忆的备用模型。
+                state["branch"] = "fallback"
+                return
+            llm = fallback_llm() or MockLLM()
+        else:
+            state.update(answer=reply["answer"], provider="agentarts",
+                         workflow=reply["workflow"], cloud_agent=reply["agent"])
+            # 云端不使用本地片段，不能把本地检索结果记为云端引用。
+            state["verification_context"] = context if state["hit"] else ""
+            state["context"] = ""
+            attrs.update(llm=llm.name, provider="agentarts", workflow=reply["workflow"], answer_len=len(reply["answer"]))
+            tracer.count_llm(prompt_text=question, completion_text=reply["answer"])
+            return
+
     try:
-        answer = llm.chat(system_prompt, state["question"], context)
-    except Exception as exc:
-        # 平台侧（AgentArts 运行时）超时或鉴权失败时回落到本地模型，
-        # 演示不能因为平台抖动直接 500；回落事实会写进 trace，便于复盘。
-        fb = fallback_llm()
-        if fb is None:
+        answer = llm.chat(system_prompt, question, context)
+        if not answer.strip():
+            raise RuntimeError("模型未返回正文")
+    except RuntimeError:
+        if not state.get("degraded"):
             raise
-        answer = fb.chat(system_prompt, state["question"], context)
-        used = fb.name + "（平台不可用回落）"
+        llm = MockLLM()
+        answer = llm.chat(system_prompt, question, context)
+    state["provider"] = "extract" if isinstance(llm, MockLLM) else "model"
     state["answer"] = answer
-    # 登记 token 消耗（观测与成本治理）
-    tracer.count_llm(prompt_text=system_prompt + context + state["question"],
-                     completion_text=answer)
-    # 记录引用来源（每条引用包含文档名、小节、得分）
+    tracer.count_llm(prompt_text=system_prompt + context + question, completion_text=answer)
+    chunks = state["chunks"]
+    if isinstance(llm, MockLLM):
+        excerpts = [line[2:] for line in answer.splitlines() if line.startswith("· ")]
+        chunks = [chunk for chunk in chunks if any(text in chunk.text for text in excerpts)]
     state["sources"] = [
         {"doc": c.title, "section": c.section, "score": c.score, "chunk_id": c.chunk_id}
-        for c in state["chunks"]
+        for c in chunks
     ]
-    if tracer.spans:
-        tracer.spans[-1]["attrs"]["answer_len"] = len(answer)
-        tracer.spans[-1]["attrs"]["llm"] = used
+    attrs.update(answer_len=len(answer), llm=llm.name, provider=state["provider"])
 
 
 def node_tool(state, tracer):
@@ -489,9 +511,8 @@ def node_tool(state, tracer):
 
 def node_fallback(state, tracer):
     """兜底节点：知识库没命中、又没有工具可用的场景，转人工。"""
-    state["answer"] = ("这个问题我在办事指南里没有找到明确依据，为避免给你错误信息，"
-                       "建议直接咨询：\n· 学生服务中心：行政楼一楼（工作日 8:30-17:30）\n"
-                       "· 电话：020-8888xxxx\n· 或在校务平台提交『我要咨询』工单。")
+    state["answer"] = ("暂时没有找到明确依据。请补充事项名称，或在「办事指南」中查找相关规定。"
+                       "涉及个人办理进度，请联系负责该事项的部门。")
     if tracer.spans:
         tracer.spans[-1]["attrs"]["reason"] = "no_hit_no_tool"
 
@@ -505,6 +526,7 @@ def node_message(state, tracer):
     if state.get("selfhelp") and "自助" not in state["answer"] and not state.get("selfhelp_shown"):
         parts.append("\n可以先自己试试：\n" + "\n".join("  · " + s for s in state["selfhelp"]))
     if state["sources"]:
+        state["answer_body"] = "\n".join(parts)
         cites = "\n".join(f"  [{i+1}] {s['doc']} · {s['section']}" for i, s in enumerate(state["sources"]))
         parts.append("\n参考依据：\n" + cites)
     state["final_text"] = "\n".join(parts)
@@ -513,13 +535,19 @@ def node_message(state, tracer):
 def node_aggregate(state, tracer):
     """变量聚合节点：把结果收成一个干净的对象（前端/接口只认这个结构）。"""
     state["result"] = {
+        "answer_body": state.get("answer_body"),
         "answer": state.get("final_text") or state.get("answer", ""),
         "branch": state.get("branch", ""),
+        "provider": state.get("provider", "local"),
+        "workflow": state.get("workflow", ""),
+        "cloud_agent": state.get("cloud_agent", ""),
+        "degraded": state.get("degraded", False),
         "intent": state.get("intent", ""),
         "hit": state.get("hit", False),
         "sources": state.get("sources", []),
         "ticket": state.get("ticket"),
         # 下面这些是给前端/评估器用的内部数据：
+        "_verification_context": state.get("verification_context", ""),
         "_context": state.get("context", ""),            # 本次实际使用的检索上下文
         "_tool_outputs": state.get("tool_outputs", []),  # 本次工具返回的内容
         "_vision": state.get("vision"),                  # 图像理解结果（拍照报修时才有）

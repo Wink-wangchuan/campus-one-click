@@ -45,6 +45,8 @@ campus:
     base-url: ${CAMPUS_AI_BASE:http://127.0.0.1:21035}
     token: ${CAMPUS_INTERNAL_TOKEN:campus-internal-dev-token}
     timeout-seconds: 120
+    # AgentArts 180 秒 + 备用模型 60 秒，另留 10 秒用于转发。
+    chat-timeout-seconds: ${CAMPUS_CHAT_TIMEOUT:250}
   web-dir: ${CAMPUS_WEB_DIR:../campus-web/dist}
 
 logging:

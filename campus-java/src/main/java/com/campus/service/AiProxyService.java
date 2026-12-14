@@ -35,15 +35,18 @@ public class AiProxyService {
     private final String baseUrl;
     private final String token;
     private final int timeoutSeconds;
+    private final int chatTimeoutSeconds;
 
     public AiProxyService(ObjectMapper objectMapper,
                           @Value("${campus.ai.base-url}") String baseUrl,
                           @Value("${campus.ai.token}") String token,
-                          @Value("${campus.ai.timeout-seconds:120}") int timeoutSeconds) {
+                          @Value("${campus.ai.timeout-seconds:120}") int timeoutSeconds,
+                          @Value("${campus.ai.chat-timeout-seconds:250}") int chatTimeoutSeconds) {
         this.objectMapper = objectMapper;
         this.baseUrl = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
         this.token = token;
         this.timeoutSeconds = timeoutSeconds;
+        this.chatTimeoutSeconds = chatTimeoutSeconds;
     }
 
     public ResponseEntity<byte[]> forward(String method, String pathAndQuery, byte[] body,
@@ -63,7 +66,8 @@ public class AiProxyService {
                 payload = injectNoTicket(payload);
             }
             HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(baseUrl + pathAndQuery))
-                    .timeout(Duration.ofSeconds(timeoutSeconds))
+                    .timeout(Duration.ofSeconds("/api/chat".equals(pathAndQuery.split("\\?", 2)[0])
+                            ? chatTimeoutSeconds : timeoutSeconds))
                     .header("X-Campus-Internal", token)
                     .header("Content-Type", "application/json; charset=utf-8");
             if (actor != null && !actor.isBlank()) {

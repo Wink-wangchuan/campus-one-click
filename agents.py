@@ -48,7 +48,7 @@ class SubAgent:
 
     def handle(self, question: str, tracer: Tracer, contact: str = "",
                image_path: str = "", profile: dict = None, repair: dict = None,
-               no_ticket: bool = False) -> dict:
+               no_ticket: bool = False, session_id: str = "") -> dict:
         """
         让这个子智能体处理一次提问：跑它自己的工作流。
         参数 image_path / profile 是可选的：
@@ -66,6 +66,7 @@ class SubAgent:
             "repair": repair,
             # Java 业务网关会带上 no_ticket：对话只答疑，建单统一走报修页
             "no_ticket": bool(no_ticket),
+            "session_id": session_id,
         }
         self.workflow.run(state, tracer)
         self.handled += 1
@@ -177,7 +178,7 @@ class RouterAgent:
 
     def answer(self, question: str, contact: str = "",
                image_path: str = "", profile: dict = None, repair: dict = None,
-               no_ticket: bool = False) -> dict:
+               no_ticket: bool = False, session_id: str = "") -> dict:
         """
         处理一次提问，返回结构化结果。整个过程的每一步都会写进 trace：
           trace_id / agent / branch / hit / tools / 耗时 / token / 成本 / spans
@@ -197,8 +198,11 @@ class RouterAgent:
         with tracer.span("子智能体处理", agent=agent.display):
             result = agent.handle(question, tracer, contact=contact,
                                   image_path=image_path, profile=profile, repair=repair,
-                                  no_ticket=no_ticket)
+                                  no_ticket=no_ticket, session_id=session_id)
 
+        if result.get("provider") == "agentarts":
+            tracer.agent = result.get("cloud_agent") or "AgentArts"
+            why = "AgentArts 运行时" + (" · " + result["workflow"] if result["workflow"] else "")
         tracer.branch = result.get("branch", "")
         tracer.hit = bool(result.get("hit"))
         if repair is None:
@@ -217,9 +221,13 @@ class RouterAgent:
 
         return {
             "trace_id": tracer.trace_id,
-            "agent": agent.display,
+            "agent": tracer.agent,
+            "provider": result.get("provider", "local"),
+            "workflow": result.get("workflow", ""),
+            "degraded": result.get("degraded", False),
             "route_reason": why,
             "answer": result.get("answer", ""),
+            "answer_body": result.get("answer_body"),
             "sources": result.get("sources", []),
             "ticket": result.get("ticket"),
             "branch": result.get("branch", ""),
@@ -229,6 +237,7 @@ class RouterAgent:
             "decision": decision,                   # 决策结论（决策类请求才有）
             "trace_question": tracer.question,      # 日志里记录的问题文本（可能已脱敏）
             "trace_masked": tracer.question_masked, # 是否做了脱敏
+            "verification_context": result.get("_verification_context", ""),
             "context": result.get("_context", ""),            # 内部：本次检索到的资料
             "tool_outputs": result.get("_tool_outputs", []),  # 内部：工具返回内容
             "latency_ms": tracer.to_dict()["total_ms"],

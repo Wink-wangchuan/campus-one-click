@@ -45,8 +45,8 @@ export const loginEvents = (limit = 30) =>
 
 // ---------- AI 引擎（经 Java 代理） ----------
 export const aiHealth = () => request.get('/ai/health')
-export const aiChat = (data) => request.post('/ai/chat', data)
-export const aiUpload = (data) => request.post('/ai/upload', data)
+export const aiChat = (data, signal) => request.post('/ai/chat', data, { signal, timeout: 260000 })
+export const aiUpload = (data, signal) => request.post('/ai/upload', data, { signal })
 export const kbDocs = () => request.get('/ai/kb/docs')
 export const kbSearch = (params) => request.get('/ai/kb/search', { params })
 export const getTraces = (limit = 50) => request.get('/ai/traces', { params: { limit } })

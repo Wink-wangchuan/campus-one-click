@@ -7,11 +7,13 @@ llm.py —— 模型接入层
 这一层就是把"换模型"这件事隔离出来：上层业务代码只调用 chat()，
 不关心背后是华为云 MaaS、DeepSeek 还是本地模型。
 
-本文件提供两个实现：
+本文件提供三种实现：
   1) MockLLM        —— 本地模拟模型，不联网。作用：让整个项目在没有 API Key 时
                        也能完整跑通（开发、调试、演示流程），并且回答是"基于检索到的
                        资料拼出来的"，不是瞎编的，所以能真实反映 RAG 的效果。
   2) OpenAICompatLLM —— 真实模型，走 OpenAI 兼容协议（华为云 MaaS / DeepSeek / vLLM 都行）。
+
+  3) AgentArtsLLM   —— 调用平台运行时，按事件解析回答和子工作流。
 
 【在 AgentArts 上】
 这一段代码相当于"模型接入"的配置：base_url + api_key + model 三个参数，
@@ -20,6 +22,7 @@ llm.py —— 模型接入层
 """
 
 import json
+import http.client
 import re
 import uuid
 import urllib.request
@@ -136,11 +139,16 @@ class MockLLM:
 
         scored.sort(key=lambda x: (-x[0], x[1]))
         picked = []
-        for score, _, s in scored:
+        for score, idx, s in scored:
             if score <= 0:
                 break
             if s not in picked:                 # 不同片段常有重复句，去掉重复
                 picked.append(s)
+            # 命中指南的明确问答时，保留同一问答的后续句，避免再拼接重复正文。
+            if from_qa[idx] and _match_question(user_prompt, qa_pairs[idx]):
+                if idx + 1 < len(sents) and qa_pairs[idx + 1] == qa_pairs[idx] and sents[idx + 1] not in picked:
+                    picked.append(sents[idx + 1])
+                break
             if len(picked) == 2:
                 break
         if not picked:
@@ -317,109 +325,75 @@ class OpenAICompatLLM:
 #             直接发 {"query": "..."} 会被网关按参数缺失拒掉（2026-12-12 实测）
 #   Response: text/event-stream 事件流（event=task_start/workflow_start/message/node_end，
 #             答案在 message 事件的 data.text 里），见 _parse_agentarts_sse
-# 所以这里对返回做了"宽容解析"：先找常见字段，找不到再把整个 JSON 里的第一段
-# 非空文本取出来——这样平台侧不管用什么字段名，本地都不至于解析失败。
-_ANSWER_KEYS = ("answer", "response", "output", "content", "text", "result", "message")
+# 只读取已知回答字段，过程事件、运行时 ID 和错误详情不能作为回答。
+_WORKFLOWS = {
+    "jiaowuzhushou": "教务助手",
+    "xuegongzhushou": "学工助手",
+    "houqinzhushou": "后勤助手",
+    "campus-flow": "综合事务",
+}
 
 
-def _deep_text(node, depth: int = 0) -> str:
-    """从任意 JSON 结构里挖出第一段非空文本（最多下钻 4 层，防止极端嵌套）。"""
-    if node is None or depth > 4:
+def _answer_text(value, depth=0):
+    if depth > 6:
         return ""
-    if isinstance(node, str):
-        return node
-    if isinstance(node, (int, float)):
-        return str(node)
-    if isinstance(node, list):
-        for item in node:
-            text = _deep_text(item, depth + 1)
-            if text.strip():
-                return text
-        return ""
-    if isinstance(node, dict):
-        for key in _ANSWER_KEYS:            # 优先认常见字段名
-            if key in node:
-                text = _deep_text(node[key], depth + 1)
-                if text.strip():
-                    return text
-        for value in node.values():          # 兜底：按顺序找第一段文本
-            text = _deep_text(value, depth + 1)
-            if text.strip():
+    if isinstance(value, str):
+        return value
+    if isinstance(value, list):
+        return "".join(_answer_text(item, depth + 1) for item in value)
+    if isinstance(value, dict):
+        if value.get("error") or value.get("error_code") or value.get("code") not in (None, 0, "0", 200, "200"):
+            raise RuntimeError("AgentArts 返回错误状态")
+        for key in ("answer", "text", "output", "outputs", "content", "result", "response", "data", "message"):
+            text = _answer_text(value.get(key), depth + 1)
+            if text:
                 return text
     return ""
 
 
-def _extract_answer(raw: str) -> str:
-    """把响应体转成纯文本：JSON 走宽容解析，非 JSON 原样返回。"""
-    body = raw.strip()
-    if not body:
-        return ""
-    try:
-        return _deep_text(json.loads(body))
-    except Exception:
-        return body
-
-
-def _parse_sse_text(raw: str) -> str:
-    """
-    流式响应（text/event-stream）解析：逐个 data: 分片取文本再拼接。
-    相邻重复分片会被去掉——部分实现会在每个分片里回传完整答案，硬拼会重复。
-    """
-    parts = []
-    for line in raw.splitlines():
-        line = line.strip()
-        if not line.startswith("data:"):
-            continue
-        chunk = line[len("data:"):].strip()
-        if not chunk or chunk == "[DONE]":
-            continue
-        text = _extract_answer(chunk) if chunk[0] in "{[" else chunk
-        if text and (not parts or text != parts[-1]):
-            parts.append(text)
-    return "".join(parts) if parts else _extract_answer(raw)
-
-
-def _parse_agentarts_sse(raw: str) -> str:
-    """
-    AgentArts 运行时的 SSE 是「事件流」，不是「文本流」：
-
-        data: {"event":"task_start", ...}
-        data: {"event":"workflow_start","data":{"workflow_name":"jiaowuzhushou"}}
-        data: {"event":"message","data":{"text":"...答案正文..."}}
-        data: {"event":"node_end", ...}
-
-    只有 `event == "message"` 里的 `data.text` 是答案；其它事件的字段都是过程信息。
-    这里按事件名过滤，而不是"取第一段文本"，否则会拼出 task_start…message…node_end 这种噪声。
-    返回空串表示这条不是多智能体事件流，由调用方回退到宽容解析。
-    """
-    parts = []
-    for line in raw.splitlines():
-        line = line.strip()
-        if not line.startswith("data:"):
-            continue
-        chunk = line[len("data:"):].strip()
-        if not chunk or chunk == "[DONE]":
-            continue
+def _parse_agentarts(raw, content_type):
+    """返回本次调用的正文和可识别的子工作流，避免在单例上保存请求状态。"""
+    body = raw.lstrip("\ufeff").strip()
+    stream = "event-stream" in content_type.lower() or body.startswith(("data:", "event:", ":"))
+    parts, workflow = [], ""
+    event_name = ""
+    for line in (body.splitlines() if stream else [body]):
+        if stream:
+            if not line.strip():
+                event_name = ""
+            if line.startswith("event:"):
+                event_name = line[6:].strip()
+            if not line.startswith("data:"):
+                continue
+            line = line[5:].strip()
+            if not line or line == "[DONE]":
+                continue
         try:
-            event = json.loads(chunk)
-        except Exception:
-            continue
-        if not isinstance(event, dict):
-            continue
-        data = event.get("data")
-        if event.get("event") == "message":
-            if isinstance(data, dict):
-                text = data.get("text") or ""
-            else:
-                text = data if isinstance(data, str) else ""
-            if text:
+            obj = json.loads(line)
+        except ValueError as exc:
+            raise RuntimeError("AgentArts 返回格式异常") from exc
+        kind = obj.get("event", event_name) if isinstance(obj, dict) else event_name
+        data = obj.get("data", obj) if isinstance(obj, dict) else obj
+        if isinstance(obj, dict) and (obj.get("error_code") or obj.get("error")):
+            raise RuntimeError("AgentArts 返回错误状态")
+        if kind in ("error", "task_error", "workflow_error", "task_failed", "workflow_failed") or (
+            isinstance(data, dict) and data.get("status") in ("failed", "error")
+        ):
+            raise RuntimeError("AgentArts 工作流失败")
+        if kind == "workflow_start" and isinstance(data, dict):
+            name = data.get("workflow_name")
+            if isinstance(name, str) and name in _WORKFLOWS:
+                workflow = name
+        elif kind == "message":
+            text = data.get("text") if isinstance(data, dict) else data
+            if isinstance(text, str):
                 parts.append(text)
-        elif "event" not in event:
-            # 单智能体/工作流的简单返回没有 event 字段，按常见字段名取
-            text = _deep_text(event)
-            if text.strip():
-                parts.append(text)
-    return "".join(parts)
+        elif not kind:
+            parts.append(_answer_text(obj))
+    answer = "".join(parts).strip()
+    if not answer:
+        raise RuntimeError("AgentArts 未返回回答")
+    return answer, workflow
 
 
 class AgentArtsLLM:
@@ -440,14 +414,15 @@ class AgentArtsLLM:
         self.api_key = api_key
         self.timeout = timeout
         self.name = f"agentarts:{runtime}"
-        # 会话 ID：同一进程内复用，平台侧可据此串起多轮对话
-        self.session_id = "campus-" + uuid.uuid4().hex[:24]
 
     @property
     def url(self) -> str:
         return f"{self.endpoint}/runtimes/{self.runtime}/invocations"
 
     def chat(self, system_prompt: str, user_prompt: str, context: str = "") -> str:
+        return self.invoke(user_prompt)["answer"]
+
+    def invoke(self, user_prompt: str, session_id: str = "") -> dict:
         # 只发用户问题：知识检索、提示词、多智能体路由全部在平台侧完成
         # （2026-12-13 已修复：控制器 workflow_switch_enabled=true + 子工作流意图字段补齐 +
         #   子工作流重新发布并重新绑定后，平台内知识检索正常返回并带出处，
@@ -461,7 +436,7 @@ class AgentArtsLLM:
             headers={
                 "Content-Type": "application/json",
                 "Authorization": "Bearer " + self.api_key,
-                "x-hw-agentarts-session-id": self.session_id,
+                "x-hw-agentarts-session-id": session_id or "campus-" + uuid.uuid4().hex,
             },
             method="POST",
         )
@@ -471,18 +446,12 @@ class AgentArtsLLM:
                 raw = resp.read().decode("utf-8", "replace")
         except urllib.error.HTTPError as e:
             # 401/403 多半是 Key 不对或没做入站认证；404 一般是运行时名或网关域名写错
-            raise RuntimeError(f"AgentArts 调用失败 HTTP {e.code}: {e.read()[:300]!r}")
-        except Exception as e:
-            raise RuntimeError(f"AgentArts 调用失败: {e}")
+            raise RuntimeError(f"AgentArts HTTP {e.code}") from e
+        except (OSError, http.client.HTTPException) as e:
+            raise RuntimeError("AgentArts 连接异常") from e
 
-        text = ""
-        if "event-stream" in content_type:
-            text = _parse_agentarts_sse(raw) or _extract_answer(raw)
-        else:
-            text = _extract_answer(raw)
-        if not text.strip():
-            raise RuntimeError(f"AgentArts 返回内容为空: {raw[:300]!r}")
-        return text.strip()
+        answer, workflow = _parse_agentarts(raw, content_type)
+        return {"answer": answer, "workflow": workflow, "agent": _WORKFLOWS.get(workflow, "")}
 
 
 # ----------------------------------------------------------------------
@@ -531,7 +500,7 @@ def get_llm():
 def fallback_llm():
     """
     agentarts 模式下的兜底：平台运行时超时/鉴权失败时，回落到底座模型（MiniMax 等）。
-    返回 None 表示没有可用的兜底（演示时该分支直接抛错，便于及早发现平台问题）。
+    返回 None 时由工作流选择本地指南摘录或提示补充事项。
     """
     global _llm_instance
     if isinstance(_llm_instance, AgentArtsLLM) and OPENAI_API_KEY:

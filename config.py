@@ -127,8 +127,8 @@ OPENAI_KEY_SOURCE = _key_source("OPENAI_API_KEY", OPENAI_API_KEY)
 # 为什么单独一段：赛题2 要求智能体最终部署在 AgentArts 上运行，而本项目又保留了
 # 本地/自有云模型作为断网兜底。两者用 LLM_MODE 一个开关切换，业务代码不动。
 #   平台地址：渠道管理里"API 调用"给出的网关域名（每个账号/运行时不同）
-#   运行时名：形如 agent-arts-xxxxxxxx，控制台"调用路径"里可复制
-#   API Key ：在 MaaS 侧创建，存环境变量或加密保险箱（keybox.py set AGENTARTS_API_KEY）
+#   运行时名：以控制台调用路径为准，默认使用本项目记录的多智能体运行时
+#   API Key ：使用运行时入站认证密钥，存环境变量或加密保险箱（keybox.py set AGENTARTS_API_KEY）
 # 注意：知识检索、意图路由与回答生成全部在平台侧完成（2026-12-13 已调通），
 #       本地只负责业务动作（报修建单、资格判定、图像识别）与端侧权限。
 AGENTARTS_ENDPOINT = os.environ.get(
@@ -136,7 +136,7 @@ AGENTARTS_ENDPOINT = os.environ.get(
     "https://defaultgw-miztsy3bme.cn-southwest-2.huaweicloud-agentarts.com",
 ).rstrip("/")
 AGENTARTS_RUNTIME = os.environ.get(
-    "AGENTARTS_RUNTIME", "agent-arts-be5cf2f0c54d4118bb97d03f2c1bcbce"
+    "AGENTARTS_RUNTIME", "campus-master-v3-rt"
 )
 AGENTARTS_API_KEY = os.environ.get("AGENTARTS_API_KEY") or _secret_from_keybox("AGENTARTS_API_KEY")
 AGENTARTS_KEY_SOURCE = _key_source("AGENTARTS_API_KEY", AGENTARTS_API_KEY)

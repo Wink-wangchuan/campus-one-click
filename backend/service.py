@@ -54,6 +54,7 @@ import hmac
 import json
 import os
 import re
+import tempfile
 import threading
 import uuid
 from datetime import datetime
@@ -390,7 +391,8 @@ def api_create_ticket(body: dict, user: dict) -> dict:
     upload = resolve_upload(body, user)
     vision = (upload["vision"] or {}) if upload else {}
     request_id = read_text(body, "request_id", 80)
-    urgency = vision.get("urgency") or read_text(body, "urgency", 10, default="一般")
+    # 表单中明确确认的紧急度优先。保留原始识别结果用于对照。
+    urgency = read_text(body, "urgency", 10, default=vision.get("urgency") or "一般")
     if urgency not in {"一般", "紧急"}:
         raise RequestError("紧急度应为「一般」或「紧急」")
     rec = store.create_ticket(
@@ -399,6 +401,19 @@ def api_create_ticket(body: dict, user: dict) -> dict:
         vision=vision, owner_id=user["user_id"],
         request_id=f"photo:{upload['id']}" if upload else (f"form:{request_id}" if request_id else None))
     return {"ok": True, "ticket": ticket_response(rec)}
+
+
+# 每次进程启动生成独立盐值，平台会话中不传账号、学号或浏览器原始标识。
+_SESSION_SALT = os.urandom(32)
+
+
+def _chat_session(body, user):
+    conversation = read_text(body, "conversation_id", 64)
+    if not user or not conversation:
+        return ""  # 未指定对话的客户端、脚本和评测每次使用独立会话
+    owner = user["user_id"]
+    scope = json.dumps([owner, conversation], ensure_ascii=False).encode()
+    return "campus-" + hmac.new(_SESSION_SALT, scope, hashlib.sha256).hexdigest()[:32]
 
 
 def api_chat(body: dict, user: dict = None) -> dict:
@@ -425,7 +440,8 @@ def api_chat(body: dict, user: dict = None) -> dict:
               "request_id": f"photo:{upload['id']}" if upload else None}
     resp = get_router().answer(question, contact=read_text(body, "contact", 100),
                                image_path=image_path, profile=profile, repair=repair,
-                               no_ticket=bool(body.get("no_ticket")))
+                               no_ticket=bool(body.get("no_ticket")),
+                               session_id=_chat_session(body, user))
 
     # 观测落库（服务重启后 /api/metrics 仍然算得出来）
     tr = resp.pop("trace_record", None)
@@ -443,7 +459,7 @@ def api_chat(body: dict, user: dict = None) -> dict:
             len(resp.get("answer") or ""))
     if resp.get("ticket"):
         resp["ticket"] = ticket_response(resp["ticket"])
-    for key in ("tool_outputs", "trace_question"):
+    for key in ("tool_outputs", "trace_question", "verification_context"):
         resp.pop(key, None)
     return resp
 
@@ -519,10 +535,17 @@ def api_upload(body: dict, user: dict) -> dict:
         ext = ".webp"
     else:
         raise RequestError("请选择有效的 JPG、PNG 或 WebP 照片", 415)
+    from vision_plugin import analyze_fault_image
+    if body.get("preview_only") is True:
+        # 识别体验不写附件表，不传文件名和表单提示，也不生成可建单的上传编号。
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "preview" + ext)
+            with open(path, "wb") as f:
+                f.write(data)
+            return {"ok": True, "preview_only": True, "vision": analyze_fault_image(path)}
     os.makedirs(UPLOAD_DIR, exist_ok=True)
     filename = uuid.uuid4().hex + ext
     path = os.path.join(os.path.abspath(UPLOAD_DIR), filename)
-    from vision_plugin import analyze_fault_image
     file = open(path, "xb")
     try:
         with file as f:

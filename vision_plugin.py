@@ -110,7 +110,8 @@ def _call_vision_api(image_b64: str, mime: str = "image/png", model: str = None)
         "1) 故障类型，只能从这些里选一个：水电/网络/空调/门锁/家具/其他\n"
         "2) 紧急程度：紧急（漏水、断电、门锁打不开）或一般\n"
         "3) 置信度：0~1 之间的小数\n"
-        "4) 判断依据：一句话\n\n"
+        "4) 判断依据：用一句简洁的中文描述照片中可见的设备、部位和故障现象，"
+        "可直接作为报修描述。不要编造原因、位置、人员、联系方式或维修建议。\n\n"
         "【重要】置信度表示「照片中确实存在需要维修的设施故障」的把握：\n"
         "· 照片里看不到任何需要维修的损坏（如正常走廊、电梯厅、干净墙面、施工画面、"
         "仅有人的场景、纯色或空白图），无论画面内容多丰富，fault_type 一律填「其他」，"
@@ -141,10 +142,20 @@ def _call_vision_api(image_b64: str, mime: str = "image/png", model: str = None)
                  "x-opencode-session": SESSION_ID},
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=120) as resp:
+    # Java 代理限时 120 秒，为备用模型和上传预留时间。
+    with urllib.request.urlopen(req, timeout=50) as resp:
         data = json.loads(resp.read().decode("utf-8"))
     text = data["choices"][0]["message"]["content"]
-    return _parse_json_reply(text)
+    result = _parse_json_reply(text)
+    confidence = float(result["confidence"])
+    if (isinstance(result["confidence"], bool) or not 0 <= confidence <= 1
+            or result.get("fault_type") not in FAULT_TYPES
+            or result.get("urgency") not in ("一般", "紧急")
+            or not isinstance(result.get("reason"), str) or not result["reason"].strip()):
+        raise ValueError("视觉模型返回的故障信息不完整")
+    result["confidence"] = confidence
+    result["reason"] = result["reason"].strip()[:500]
+    return result
 
 
 def analyze_fault_image(image_path: str = "", hint_text: str = "") -> dict:
@@ -165,6 +176,7 @@ def analyze_fault_image(image_path: str = "", hint_text: str = "") -> dict:
     if image_path:
         text += " " + os.path.basename(image_path)
 
+    unavailable = "not_configured"
     # ---------- 路径一：有视觉模型 ----------
     if VISION_API_KEY and VISION_BASE_URL and VISION_MODEL and image_path and os.path.exists(image_path):
         try:
@@ -195,9 +207,8 @@ def analyze_fault_image(image_path: str = "", hint_text: str = "") -> dict:
                 "need_confirm": conf < VISION_CONFIRM_THRESHOLD,
                 "reason": r.get("reason", ""),
             }
-        except Exception as e:
-            # 调用失败不要静默吞掉，也不要把失败说成成功——降级并说明原因
-            hint_text = (hint_text + f"（视觉模型调用失败：{e}）").strip()
+        except Exception:
+            unavailable = "model_error"
 
     # ---------- 路径二：降级 —— 关键词猜测 + 必须人工确认 ----------
     ftype, hits = _guess_from_text(text)
@@ -205,6 +216,7 @@ def analyze_fault_image(image_path: str = "", hint_text: str = "") -> dict:
     conf = _FORCE_CONFIDENCE if _FORCE_CONFIDENCE is not None else (0.35 if hits else 0.2)
     return {
         "backend": "manual",
+        "fallback_reason": unavailable,
         "model": "",
         "fault_type": ftype,
         "urgency": "紧急" if urgent else "一般",

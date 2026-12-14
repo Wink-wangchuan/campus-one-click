@@ -25,18 +25,28 @@
         :key="tab"
         class="filter-tab"
         :class="{ active: activeStatus === tab }"
-        @click="activeStatus = tab"
+        :aria-pressed="activeStatus === tab"
+        @click="selectStatus(tab)"
       >
         {{ tab }}
         <em v-if="tab !== '全部'">{{ countOf(tab) }}</em>
       </button>
     </div>
 
-    <div v-if="filtered.length" class="app-list">
+    <div v-if="loading" class="empty" role="status">正在读取事项…</div>
+    <div v-else-if="loadFailed" class="empty" role="alert">
+      事项暂时无法加载 <el-button link type="primary" @click="load">重新加载</el-button>
+    </div>
+    <div v-else-if="filtered.length" class="app-list">
+      <div v-if="applications.length >= 200" class="muted">当前列表及筛选范围为最近 200 件事项。</div>
       <article
         v-for="item in filtered"
         :key="item.appNo"
         class="app-row"
+        role="button"
+        tabindex="0"
+        @keydown.enter.prevent="openDetail(item)"
+        @keydown.space.prevent="openDetail(item)"
         @click="openDetail(item)"
       >
         <div class="app-main">
@@ -57,11 +67,15 @@
         </div>
       </article>
     </div>
+    <div v-else-if="activeStatus !== '全部' || keyword.trim()" class="empty">
+      {{ applications.length >= 200 ? '最近 200 件事项中没有匹配结果' : '没有符合筛选条件的事项' }}
+      <el-button link type="primary" @click="clearFilters">清除筛选</el-button>
+    </div>
     <div v-else class="empty">
       {{ isStudent ? '还没有事项记录，去办事大厅发起第一件吧' : '当前没有需要处理的事项' }}
     </div>
 
-    <el-drawer v-model="drawer" :title="current?.serviceName || '事项详情'" size="520px" append-to-body>
+    <el-drawer v-model="drawer" :title="current?.serviceName || '事项详情'" size="min(520px, 100vw)" append-to-body>
       <div v-if="current" class="detail">
         <div class="detail-head">
           <div class="detail-tags">
@@ -96,6 +110,11 @@
           <div><span>办结时间</span><strong>{{ current.completedAt || '—' }}</strong></div>
         </div>
 
+        <p v-if="detailLoading" class="muted" role="status">正在读取详细信息…</p>
+        <p v-else-if="detailFailed" class="muted" role="alert">
+          目前仅显示事项摘要 <el-button link type="primary" @click="openDetail(current)">重新加载详情</el-button>
+        </p>
+        <template v-else>
         <section class="block">
           <h4>填写内容</h4>
           <div class="form-grid">
@@ -159,10 +178,11 @@
             {{ actionLabel(act) }}
           </el-button>
         </div>
+        </template>
       </div>
     </el-drawer>
 
-    <el-dialog v-model="actionVisible" :title="actionLabel(action)" width="420px" append-to-body>
+    <el-dialog v-model="actionVisible" :title="actionLabel(action)" width="min(420px, 94vw)" append-to-body>
       <p class="action-tip">{{ actionTip }}</p>
       <el-input
         v-model="actionNote"
@@ -178,7 +198,7 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="previewVisible" title="材料预览" width="640px" append-to-body>
+    <el-dialog v-model="previewVisible" title="材料预览" width="min(640px, 94vw)" append-to-body @closed="clearPreview">
       <img v-if="previewUrl" :src="previewUrl" class="preview-img" alt="材料预览" />
       <div v-else class="empty">材料文件不存在</div>
     </el-dialog>
@@ -186,8 +206,8 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import {
   applicationAction,
@@ -199,12 +219,16 @@ import {
 import { useUserStore } from '@/store/user'
 
 const router = useRouter()
+const route = useRoute()
 const userStore = useUserStore()
 const isStudent = computed(() => userStore.isStudent)
 
 const applications = ref([])
 const services = ref([])
-const activeStatus = ref('全部')
+const loading = ref(true)
+const loadFailed = ref(false)
+const detailLoading = ref(false)
+const detailFailed = ref(false)
 const keyword = ref('')
 const drawer = ref(false)
 const current = ref(null)
@@ -232,6 +256,16 @@ const subtitle = computed(() => {
 })
 
 const statusTabs = ['全部', '待审批', '办理中', '已完成', '已驳回', '已撤销']
+const activeStatus = computed(() => statusTabs.includes(route.query.status) ? route.query.status : '全部')
+
+function selectStatus(status) {
+  router.replace({ path: '/applications', query: status === '全部' ? {} : { status } })
+}
+
+function clearFilters() {
+  keyword.value = ''
+  selectStatus('全部')
+}
 
 const filtered = computed(() => {
   const kw = keyword.value.trim().toLowerCase()
@@ -254,9 +288,10 @@ const stepDefs = [
 
 const stepIndex = computed(() => {
   const status = current.value?.status
-  if (status === '办理中') return 1
+  if (status === '待审批') return 1
+  if (status === '办理中') return 2
   if (status === '已完成') return 2
-  if (status === '已驳回') return 1
+  if (status === '已驳回') return current.value?.logs?.some(log => log.action === '办理退回') ? 2 : 1
   if (status === '已撤销') return 0
   return 0
 })
@@ -317,20 +352,43 @@ function labelOf(code, key) {
 }
 
 async function load() {
+  loading.value = true
+  loadFailed.value = false
   try {
     applications.value = (await listApplications()) || []
   } catch {
-    applications.value = []
+    loadFailed.value = true
+  } finally {
+    loading.value = false
   }
 }
 
+// 只从当前账号可见的列表定位工作台选中的事项。
+watch([() => route.query.appNo, loading], ([appNo, busy]) => {
+  if (busy || loadFailed.value || route.path !== '/applications' || !appNo || drawer.value) return
+  const item = applications.value.find(row => row.appNo === appNo)
+  if (item) openDetail(item)
+  else ElMessage.info('当前列表中未找到这件事项')
+})
+
+watch(drawer, visible => {
+  if (!visible && route.path === '/applications' && route.query.appNo) selectStatus(activeStatus.value)
+})
+
+let detailRequest = 0
 async function openDetail(item) {
+  const id = ++detailRequest
   current.value = item
   drawer.value = true
+  detailLoading.value = true
+  detailFailed.value = false
   try {
-    current.value = await getApplication(item.appNo)
+    const detail = await getApplication(item.appNo)
+    if (id === detailRequest) current.value = detail
   } catch {
-    // 保留列表数据
+    if (id === detailRequest) detailFailed.value = true
+  } finally {
+    if (id === detailRequest) detailLoading.value = false
   }
 }
 
@@ -366,11 +424,18 @@ async function doAction() {
   }
 }
 
+function clearPreview() {
+  if (previewUrl.value) URL.revokeObjectURL(previewUrl.value)
+  previewUrl.value = ''
+}
+onBeforeUnmount(clearPreview)
+
 async function preview(url) {
   if (!url) return
   try {
     const res = await fetchUploadBlob(url)
     const blob = res.data instanceof Blob ? res.data : new Blob([res.data])
+    clearPreview()
     previewUrl.value = URL.createObjectURL(blob)
     previewVisible.value = true
   } catch {
@@ -813,6 +878,13 @@ onMounted(async () => {
 }
 
 @media (max-width: 720px) {
+  .head-actions { width: 100%; }
+  .search { flex: 1; min-width: 160px; }
+  .filter-bar { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 7px; }
+  .filter-tab { justify-content: center; padding: 9px 3px; }
+  .progress { padding-inline: 4px; }
+  .app-row { padding: 14px; gap: 8px; }
+  .app-meta { gap: 5px 10px; }
   .info-grid {
     grid-template-columns: minmax(0, 1fr);
   }

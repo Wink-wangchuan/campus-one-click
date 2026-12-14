@@ -93,7 +93,7 @@
         </div>
       </header>
 
-      <main class="content">
+      <main ref="content" class="content">
         <router-view v-slot="{ Component }">
           <transition name="page" mode="out-in">
             <component :is="Component" :key="route.path" />
@@ -144,6 +144,7 @@ const access = computed(() => ROLE_ACCESS[role.value])
 const accent = computed(() => access.value?.accent || '#2563eb')
 
 const collapsed = ref(false)
+const content = ref(null)
 const aiUp = ref(false)
 const clockText = ref('')
 const isMobile = ref(false)
@@ -266,6 +267,7 @@ watch(
   () => route.path,
   () => {
     mobileOpen.value = false
+    content.value?.scrollTo(0, 0)
   }
 )
 
@@ -308,7 +310,9 @@ onBeforeUnmount(() => {
 <style scoped>
 .shell {
   display: flex;
-  min-height: 100dvh;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
 }
 
 .sidebar {
@@ -458,7 +462,9 @@ onBeforeUnmount(() => {
   border-right: none;
   padding: 0 12px;
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
+  overscroll-behavior-y: contain;
 }
 
 .menu :deep(.el-menu-item-group__title) {
@@ -524,6 +530,7 @@ onBeforeUnmount(() => {
 .main {
   flex: 1;
   min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
 }
@@ -636,6 +643,24 @@ onBeforeUnmount(() => {
   flex: 1;
   min-height: 0;
   overflow: auto;
+  overscroll-behavior-y: contain;
+}
+
+/* 横屏等低高度窗口允许整个导航栏独立滚动，避免菜单被资料卡挤出视口。 */
+@media (max-height: 500px) {
+  .sidebar {
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+  }
+
+  .sidebar > * {
+    flex-shrink: 0;
+  }
+
+  .menu {
+    flex: none;
+    overflow: visible;
+  }
 }
 
 .mobile-mask {

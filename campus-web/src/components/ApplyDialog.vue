@@ -2,7 +2,7 @@
   <el-dialog
     :model-value="modelValue"
     :title="service ? service.name : '发起事项'"
-    width="640px"
+    width="min(640px, 94vw)"
     append-to-body
     destroy-on-close
     @update:model-value="(v) => emit('update:modelValue', v)"

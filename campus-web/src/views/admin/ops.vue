@@ -6,7 +6,7 @@
         <p>调用链、Token 成本、评测通过率全部从数据库计算，服务重启不丢</p>
       </div>
       <div class="head-actions">
-        <el-button :loading="loadingMetrics" @click="loadMetrics">刷新指标</el-button>
+        <el-button :loading="loadingMetrics" @click="refresh">刷新数据</el-button>
         <el-button type="primary" :loading="evaluating" @click="runEvaluation">运行评估（20 条）</el-button>
       </div>
     </div>
@@ -37,7 +37,7 @@
         <div class="value">{{ metrics['估算总成本(元)'] ?? '—' }}<small> 元</small></div>
       </div>
       <div class="stat-card">
-        <div class="label">知识库命中率</div>
+        <div class="label">本地知识库命中率</div>
         <div class="value" style="font-size: 20px">{{ metrics['知识库分支命中率'] ?? '—' }}</div>
       </div>
     </div>
@@ -75,8 +75,16 @@
       <el-table :data="traces" size="small">
         <el-table-column prop="created_at" label="时间" width="170" />
         <el-table-column prop="agent" label="智能体" width="110" />
+        <el-table-column label="回答来源" width="152">
+          <template #default="{ row }">
+            <el-tag :type="row.degraded ? 'warning' : row.provider === 'agentarts' ? 'success' : 'info'" size="small">
+              {{ row.degraded ? '回落 · ' : '' }}{{ providers[row.provider] || '未记录' }}
+            </el-tag>
+            <div v-if="row.workflow" class="muted mono">{{ row.workflow }}</div>
+          </template>
+        </el-table-column>
         <el-table-column prop="branch" label="分支" width="120" />
-        <el-table-column label="命中" width="70">
+        <el-table-column label="本地命中" width="90">
           <template #default="{ row }">
             <el-tag :type="row.hit ? 'success' : 'info'" size="small" effect="plain">
               {{ row.hit ? '是' : '否' }}
@@ -120,6 +128,7 @@ import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { getEvalRuns, getMetrics, getTraces, runEval } from '@/api'
 
+const providers = { agentarts: 'AgentArts', model: '指南问答', extract: '指南摘录', local: '校内服务' }
 const metrics = ref({})
 const traces = ref([])
 const evalRuns = ref([])
@@ -132,6 +141,10 @@ const categoryRows = computed(() => {
   const data = evalResult.value?.['按类别通过率'] || {}
   return Object.entries(data).map(([category, rate]) => ({ category, rate }))
 })
+
+async function refresh() {
+  await Promise.all([loadMetrics(), loadTraces(), loadEvalRuns()])
+}
 
 async function loadMetrics() {
   loadingMetrics.value = true
@@ -172,7 +185,7 @@ async function runEvaluation() {
     }
     evalResult.value = result
     evalVisible.value = true
-    await Promise.all([loadEvalRuns(), loadTraces(), loadMetrics()])
+    await refresh()
   } catch {
     // 拦截器已提示
   } finally {
@@ -180,11 +193,7 @@ async function runEvaluation() {
   }
 }
 
-onMounted(() => {
-  loadMetrics()
-  loadTraces()
-  loadEvalRuns()
-})
+onMounted(refresh)
 </script>
 
 <style scoped>

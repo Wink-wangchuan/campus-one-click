@@ -1,6 +1,7 @@
 import base64
 import gzip
 import http.client
+import io
 import json
 import sqlite3
 import tempfile
@@ -137,6 +138,45 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual(self.post(path + "/status", {"status": "已取消"}, "admin")[0], 409)
         self.assertEqual([event["new_status"] for event in self.get(path)[1]["events"]],
                          ["已受理", "派单中", "已完工"])
+
+    def test_photo_preview_does_not_store_or_use_text_hints(self):
+        with patch("vision_plugin.analyze_fault_image", return_value=VISION) as analyze, \
+                patch.object(store, "record_upload") as record:
+            status, result = self.post("/api/upload", {"filename": "门锁.png", "data_b64": PHOTO,
+                                                       "hint_text": "空调", "preview_only": True})
+        self.assertEqual(status, 200)
+        self.assertEqual(result, {"ok": True, "preview_only": True, "vision": VISION})
+        record.assert_not_called()
+        path, = analyze.call_args.args
+        self.assertFalse(Path(path).exists())
+        self.assertEqual(Path(path).name, "preview.png")
+
+    def test_photo_accepts_edited_urgency_without_changing_original(self):
+        with patch("vision_plugin.analyze_fault_image", return_value=VISION):
+            _, upload = self.post("/api/upload", {"data_b64": PHOTO})
+        status, response = self.make_ticket("photo-edit", urgency="一般", upload_id=upload["upload_id"])
+        self.assertEqual(status, 200, response)
+        self.assertEqual(response["ticket"]["urgency"], "一般")
+        self.assertEqual(response["ticket"]["vision"]["urgency"], "紧急")
+
+    def test_vision_bad_confidence_retries_then_reports_manual(self):
+        def reply(confidence):
+            content = json.dumps({**VISION, "confidence": confidence})
+            return io.BytesIO(json.dumps({"choices": [{"message": {"content": content}}]}).encode())
+
+        with patch("vision_plugin.VISION_API_KEY", "test"), \
+                patch("vision_plugin.VISION_MODEL", "primary"), \
+                patch("vision_plugin.VISION_FALLBACK_MODEL", "secondary"), \
+                patch("vision_plugin.urllib.request.urlopen",
+                      side_effect=[reply(90), reply(0.3), reply("NaN"), TimeoutError()]) as call:
+            payload = {"preview_only": True, "data_b64": PHOTO}
+            _, first = self.post("/api/upload", payload)
+            self.assertTrue(first["vision"]["model"].startswith("secondary"))
+            self.assertTrue(first["vision"]["need_confirm"])
+            _, second = self.post("/api/upload", payload)
+            self.assertEqual(second["vision"]["backend"], "manual")
+            self.assertEqual(second["vision"]["fallback_reason"], "model_error")
+            self.assertEqual(call.call_count, 4)
 
     def test_photo_auto_ticket_reuses_analysis_and_attachment(self):
         with patch("vision_plugin.analyze_fault_image", return_value=VISION) as analyze:

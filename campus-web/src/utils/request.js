@@ -36,6 +36,7 @@ service.interceptors.response.use(
     return Promise.reject(res)
   },
   (error) => {
+    if (axios.isCancel(error)) return Promise.reject(error)
     const status = error.response?.status
     if (status === 401) {
       if (!handlingUnauthorized) {
