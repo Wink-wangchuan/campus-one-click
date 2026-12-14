@@ -155,7 +155,21 @@ def main():
                 page.get_by_text("先核对资格").click()
                 page.locator(".decision").wait_for()
                 expect(page.locator(".decision .fields .el-form-item")).to_have_count(7)
-                page.get_by_text("填入示例").click()
+                example = page.get_by_role("button", name="填入示例")
+                style = """el => {
+                  const s = getComputedStyle(el)
+                  return [s.color, s.backgroundColor, s.borderColor, s.boxShadow]
+                }"""
+                page.mouse.move(0, 0)
+                resting = example.evaluate(style)
+                example.hover()
+                page.wait_for_timeout(350)
+                assert example.evaluate(style) == resting
+                example.click()
+                expect(page.locator(".decision .fields").last.locator(".el-form-item")).to_have_count(1)
+                assert page.locator(".decision .fields").last.evaluate(
+                    "row => row.firstElementChild.clientWidth === row.clientWidth"
+                )
 
                 def run():
                     page.get_by_text("开始判定", exact=True).click()
