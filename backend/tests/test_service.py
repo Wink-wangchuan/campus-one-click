@@ -20,6 +20,21 @@ VISION = {"backend": "vision_api", "fault_type": "水电", "urgency": "紧急",
           "confidence": 0.95, "need_confirm": False, "reason": "测试模型返回"}
 
 
+class PresentationTests(unittest.TestCase):
+    def test_mask_legacy_and_cloud_text_without_mutating_records(self):
+        obj = {"traces": [{"question": "示例学院的助学金"}], "answer": "示例学院学生",
+               "sources": ["示例学院", {"doc": "示例学院指南"}], "user_id": "demo-id",
+               "feedback": {"receipt": "demo-id"}}
+        with patch.object(service, "_PRESENTATION_ALIASES", {"示例学院": "本校", "demo-id": "匿名"}):
+            result = service._for_display(obj)
+        self.assertEqual(result["answer"], "本校学生")
+        self.assertEqual(result["traces"][0]["question"], "本校的助学金")
+        self.assertEqual(result["sources"], ["本校", {"doc": "本校指南"}])
+        self.assertEqual(result["user_id"], obj["user_id"])
+        self.assertEqual(result["feedback"], obj["feedback"])
+        self.assertEqual(obj["answer"], "示例学院学生")
+
+
 class ServiceTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

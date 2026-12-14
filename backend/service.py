@@ -65,6 +65,36 @@ from urllib.parse import parse_qs, unquote, quote
 from config import BACKEND_HOST, BACKEND_PORT, STORAGE_BACKEND, UPLOAD_DIR, DB_FILE
 from backend import auth, db, store, pilot
 
+
+def _presentation_aliases():
+    # 部署环境私有映射。原始身份和账号不随作品分发。
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                        "keys", "presentation.json")
+    if not os.path.exists(path):
+        return {}
+    with open(path, encoding="utf-8") as stream:
+        return json.load(stream)
+
+
+_PRESENTATION_ALIASES = _presentation_aliases()
+_DISPLAY_FIELDS = {"question", "answer", "answer_body", "doc", "section", "text", "title",
+                   "source", "sources", "amount", "description", "reason", "summary", "preview"}
+
+
+def _for_display(value, field=None):
+    """对展示文本应用匿名别名，保留原始业务记录、用户标识和反馈凭据。"""
+    if not _PRESENTATION_ALIASES:
+        return value
+    if isinstance(value, dict):
+        return {key: _for_display(item, key) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_for_display(item, field) for item in value]
+    if isinstance(value, str) and field in _DISPLAY_FIELDS:
+        for raw, alias in _PRESENTATION_ALIASES.items():
+            value = value.replace(raw, alias)
+    return value
+
+
 # 主控智能体（进程内单例：构建一次，之后复用；构建时会加载知识库/工具）
 _ROUTER = None
 _router_lock = threading.Lock()
@@ -758,7 +788,7 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(200, body, file.mime, extra=headers)
 
     def _json(self, obj, code: int = 200, extra=None):
-        self._send(code, json.dumps(obj, ensure_ascii=False, default=str).encode("utf-8"),
+        self._send(code, json.dumps(_for_display(obj), ensure_ascii=False, default=str).encode("utf-8"),
                    "application/json; charset=utf-8", extra=extra)
 
     def _redirect(self, to: str):

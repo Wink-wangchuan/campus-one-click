@@ -66,7 +66,7 @@ Windows PowerShell 里把 `CAMPUS_STORAGE=sqlite` 换成先执行
 | 访问地址 | **http://100.96.0.100:21035/** （tailnet 内可访问） |
 | 服务名 | `campus-agent.service`（用户级 systemd，已 enable，开机自启） |
 | 数据文件 | `data/campus.db`（SQLite，含知识库/政策/工单/观测/评估/账号） |
-| 账号 | 服务器上有 2 个：学生 `demo_student`、管理员 `houqin`；**初始密码在服务器的 `~/work/ict-campus-agent/初始账号.txt`（600 权限，不进代码库）** |
+| 账号 | 示例账号有学生 `demo_student`、管理员 `houqin`；**初始密码在服务器的 `~/work/ict-campus-agent/初始账号.txt`（600 权限，不进代码库）** |
 | 视觉模型 | 部署实例已接入本地 Ollama `qwen3-vl:8b`（`VISION_BASE_URL=http://127.0.0.1:11434/v1`），照片不上传外部 API；未配置模型时自动降级为“关键词判断 + 强制人工确认”。详见「六·六」 |
 | 日志 | `journalctl --user -u campus-agent -f` |
 

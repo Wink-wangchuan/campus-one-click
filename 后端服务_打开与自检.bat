@@ -20,7 +20,7 @@ echo       link: access control -^> login -^> business -^> UI -^> logout;
 echo       non-zero exit code = something failed)
 echo ------------------------------------------------------------
 set "ACC=demo_student"
-set /p ACC=Login account (Enter = demo_student, hq = houqin): 
+set /p "ACC=Login account (Enter = demo_student, hq = houqin): "
 if /i "%ACC%"=="hq" set "ACC=houqin"
 python -m backend.cli check --http http://100.96.0.100:21035 --user %ACC% --ask-password
 echo ------------------------------------------------------------
