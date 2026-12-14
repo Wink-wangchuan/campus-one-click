@@ -63,7 +63,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, quote
 
 from config import BACKEND_HOST, BACKEND_PORT, STORAGE_BACKEND, UPLOAD_DIR, DB_FILE
-from backend import auth, db, store
+from backend import auth, db, store, pilot
 
 # 主控智能体（进程内单例：构建一次，之后复用；构建时会加载知识库/工具）
 _ROUTER = None
@@ -429,12 +429,17 @@ def api_chat(body: dict, user: dict = None) -> dict:
     resp = get_router().answer(question, contact=read_text(body, "contact", 100),
                                image_path=image_path, profile=profile, repair=repair,
                                no_ticket=bool(body.get("no_ticket")),
-                               session_id=_chat_session(body, user))
+                               session_id=_chat_session(body, user),
+                               fast=body.get("mode") == "auto" and not profile and not image_path)
 
     # 观测落库（服务重启后 /api/metrics 仍然算得出来）
     tr = resp.pop("trace_record", None)
     if tr:
         store.save_trace(tr)
+        if (user and body.get("mode") in ("auto", "detail") and resp.get("answer")
+                and resp.get("branch") in ("knowledge", "faq", "aid_amount", "decision")):
+            resp["feedback"] = {"receipt": pilot.receipt(user, resp["trace_id"]),
+                                "cohort": pilot.cohort(user)}
     # 决策类请求留痕（画像脱敏，与 policy_rules 的判定结果一致）
     if resp.get("decision"):
         d = resp["decision"]
@@ -555,7 +560,7 @@ UI_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui")
 PUBLIC_GET_API = ("/api/health", "/api/me")
 ADMIN_GET_API = {"/api/login_events", "/api/users", "/api/sessions",
                  "/api/traces", "/api/eval/runs", "/api/decisions", "/api/uploads",
-                 "/api/account_requests"}
+                 "/api/account_requests", "/api/pilot"}
 
 # 只发这些后缀，别的（.py/.sql/.db）一律 404 —— 静态文件服务最常见的漏洞就是路径穿越
 _MIME = {
@@ -942,6 +947,8 @@ class Handler(BaseHTTPRequestHandler):
             if m:
                 t = store.get_ticket(m.group(1).upper(), owner_id=ticket_scope(user))
                 return self._json(ticket_response(t, user) if t else {"error": "工单不存在"}, 200 if t else 404)
+            if path == "/api/pilot":
+                return self._json(pilot.summary())
             if path == "/api/traces":
                 return self._json({"traces": store.list_traces(limit(50))})
             if path == "/api/metrics":
@@ -1016,6 +1023,15 @@ class Handler(BaseHTTPRequestHandler):
                 if not auth.can(user, "user.manage"):
                     return self._json({"error": "需要管理员身份"}, 403)
                 return self._json(api_resolve_request(int(m.group(1)), body, user))
+            if path == "/api/feedback":
+                outcome = read_text(body, "outcome", 16, required=True)
+                if outcome not in ("resolved", "unresolved", "withdraw"):
+                    raise RequestError("请选择已解决或仍需帮助")
+                try:
+                    return self._json(pilot.record(user, read_text(body, "trace_id", 100, required=True),
+                                                   read_text(body, "receipt", 64, required=True), outcome))
+                except PermissionError:
+                    raise RequestError("反馈凭据已失效，请重新提问", 403)
             if path == "/api/chat":
                 result = api_chat(body, user)
                 return self._json(result, 400 if result.get("error") else 200)

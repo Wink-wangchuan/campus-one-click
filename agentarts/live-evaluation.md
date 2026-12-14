@@ -54,3 +54,31 @@ python live_eval.py --live --base-url https://campus.nebulark.me --out ../campus
 浏览器回归使用临时数据库。先按主 README 构建 Java 与前端，安装 Python Playwright 和 Chrome 后执行 `python backend/tests/browser_regression.py`。可通过 CAMPUS_BROWSER 指定浏览器通道。无需华为云凭据。
 
 本次实测走服务器内网业务入口。若公网入口限制自动化客户端，使用自己有权访问的部署地址。除登录外，脚本仅调用问答和可选的样图预览。单次异常计入失败，退出码为非零。题库与判分规则见 [live_cases.json](../data/live_cases.json) 和 [live_eval.py](../live_eval.py)。
+
+## 12 月 15 日追加回归 · 默认模式与全云端
+
+同一套固定题，分别请求已部署的 Java 服务。默认模式顺序执行，全云端最多两题并行，两轮有时间重叠。两个模式各 10/10 通过，均使用独立会话。所有耗时均为客户端往返毫秒数，包含服务处理，未计浏览器绘制。
+
+| 题号 | 默认模式来源 | 默认模式 ms | 全云端 ms |
+| --- | --- | ---: | ---: |
+| JW1 | 指南 | 119 | 19994 |
+| XG1 | 指南 | 107 | 36889 |
+| HQ1 | 指南 | 51 | 23128 |
+| JW2 | 指南 | 119 | 31051 |
+| XG2 | 指南 | 118 | 8205 |
+| HQ2 | 指南 | 121 | 14690 |
+| XG3 | AgentArts | 14453 | 11089 |
+| HQ3 | 指南 | 142 | 22530 |
+| XG4 | 指南 | 129 | 33471 |
+| HQ4 | 指南 | 115 | 22075 |
+
+指南 9 题中位 119 ms，最慢 142 ms。全云端 10 题均有真实工作流且未降级，中位 22302.5 ms，最慢 36889 ms。默认模式中对比两项奖学金的复杂问题仍然等待云端。样本偏向常见问题，不能推断日常命中率、云模型本身提速或师生实际节省的时间。
+
+默认模式核对预期来源、事实、引文、金额和办理建议。指南直答时工作流名必须为空。无办理事项的图书馆问题不应触发工具。全云端额外要求指定工作流及应用侧 MCP 的调用证据。两轮均不证明平台原生 MCP 已调用。
+
+```sh
+python live_eval.py --base-url "$CAMPUS_BASE" --jobs 1 --auto --live --out auto.json
+python live_eval.py --base-url "$CAMPUS_BASE" --jobs 2 --live --out detail.json
+```
+
+CAMPUS_BASE 为可访问的业务根地址，不带 /api。输出包含回答和调用编号，请保存在仓库外。

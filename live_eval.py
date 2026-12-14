@@ -36,6 +36,19 @@ def score(case, reply):
     }
 
 
+def score_auto(case, reply):
+    checks = score(case, reply)
+    if case.get("auto_provider") != "faq":
+        return checks
+    del checks["cloud"]
+    checks["route"] = (reply.get("provider") == "faq" and not reply.get("workflow")
+                       and reply.get("degraded") is False)
+    if not case["service"]:
+        checks["tool"] = not reply.get("mcp") and not reply.get("tools")
+        checks["action"] = not reply.get("action")
+    return checks
+
+
 def summary(rows):
     times = sorted(r["elapsed_ms"] for r in rows if r["checks"].get("cloud"))
     return dict(passed=sum(all(r["checks"].values()) for r in rows), total=len(rows),
@@ -48,6 +61,7 @@ def main():
     parser.add_argument("--base-url", required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--jobs", choices=[1, 2], type=int, default=1)
+    parser.add_argument("--auto", action="store_true", help="按网页默认模式评测，分列指南和云端耗时")
     parser.add_argument("--vision", action="store_true", help="另测一张报修样图，只预览")
     parser.add_argument("--live", required=True, action="store_true")
     args = parser.parse_args()
@@ -69,10 +83,11 @@ def main():
         row = {"id": case["id"]}
         try:
             reply = post("ai/chat", dict(question=case["question"], no_ticket=True,
+                                         mode="auto" if args.auto else "detail",
                                          conversation_id=uuid.uuid4().hex), token)
             row.update({k: reply.get(k) for k in ("provider", "workflow", "degraded", "trace_id",
                                                   "mcp", "answer", "latency_ms", "tools")})
-            row["checks"] = score(case, reply)
+            row["checks"] = (score_auto if args.auto else score)(case, reply)
         except Exception as exc:
             row.update(error=type(exc).__name__, checks={"request": False})
         row["elapsed_ms"] = round((time.perf_counter() - start) * 1000)
@@ -89,7 +104,18 @@ def main():
         for row in executor.map(run, cases):
             report["rows"].append(row)
             save()
-    report["summary"] = summary(report["rows"])
+    if args.auto:
+        rows = report["rows"]
+        timings = {}
+        for provider in ("faq", "agentarts", "all"):
+            times = sorted(r["elapsed_ms"] for r in rows if provider == "all" or r.get("provider") == provider)
+            if times:
+                timings[provider] = dict(n=len(times), median_ms=statistics.median(times),
+                                         p95_ms=times[math.ceil(.95 * len(times)) - 1])
+        report["summary"] = dict(mode="auto", passed=sum(all(r["checks"].values()) for r in rows),
+                                 total=len(rows), timings=timings)
+    else:
+        report["summary"] = summary(report["rows"])
     save()
     print(report["summary"], flush=True)
     if args.vision:

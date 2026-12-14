@@ -1,7 +1,7 @@
 """Test the evaluator with fixtures only, never call an online endpoint here."""
 import json
 import unittest
-from live_eval import score, summary, ROOT
+from live_eval import score, score_auto, summary, ROOT
 
 
 class EvaluationTests(unittest.TestCase):
@@ -12,6 +12,15 @@ class EvaluationTests(unittest.TestCase):
                           mcp=dict(tool="plan_service", status="ok",
                                    plan=dict(status="matched", service="奖助学金申请")),
                           answer="本专科生国家奖学金 10,000 元。出处：《xg-06_奖助学金与困难认定指南.md》")
+
+    def test_auto_route_preserves_evidence_and_separates_providers(self):
+        fast = dict(self.reply, provider="faq", workflow="")
+        self.assertTrue(all(score_auto(self.case, fast).values()))
+        self.assertFalse(all(score(self.case, fast).values()))
+        for wrong in (self.reply, dict(fast, answer="10000元"), dict(fast, tools=[]),
+                      dict(fast, workflow="xuegongzhushou")):
+            self.assertFalse(all(score_auto(self.case, wrong).values()))
+        self.assertFalse(all(score_auto(dict(self.case, auto_provider="agentarts"), fast).values()))
 
     def test_must_have_citation_and_trace(self):
         self.assertTrue(all(score(self.case, self.reply).values()))

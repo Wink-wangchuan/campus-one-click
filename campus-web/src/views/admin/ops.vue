@@ -11,6 +11,8 @@
       </div>
     </div>
 
+    <PilotReport v-if="pilot" :data="pilot" />
+    <div v-else-if="pilotError" class="muted">试用统计暂时不可用，请刷新重试。</div>
     <div class="stat-grid">
       <div class="stat-card">
         <div class="label">请求数</div>
@@ -126,9 +128,22 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { getEvalRuns, getMetrics, getTraces, runEval } from '@/api'
+import { getEvalRuns, getMetrics, getTraces, runEval, getPilot } from '@/api'
+import PilotReport from './PilotReport.vue'
 
-const providers = { agentarts: 'AgentArts', model: '指南问答', extract: '指南摘录', local: '校内服务' }
+const pilot = ref(null)
+const pilotError = ref(false)
+async function loadPilot() {
+  try {
+    pilot.value = await getPilot()
+    pilotError.value = false
+  } catch {
+    pilot.value = null
+    pilotError.value = true
+  }
+}
+
+const providers = { faq: '指南直答', policy: '资助政策库', agentarts: 'AgentArts', model: '指南问答', extract: '指南摘录', local: '校内服务' }
 const metrics = ref({})
 const traces = ref([])
 const evalRuns = ref([])
@@ -143,7 +158,7 @@ const categoryRows = computed(() => {
 })
 
 async function refresh() {
-  await Promise.all([loadMetrics(), loadTraces(), loadEvalRuns()])
+  await Promise.all([loadMetrics(), loadTraces(), loadEvalRuns(), loadPilot()])
 }
 
 async function loadMetrics() {

@@ -221,3 +221,14 @@ CREATE TABLE IF NOT EXISTS login_events (
     client_ip  TEXT,
     created_at TEXT NOT NULL
 );
+
+-- 每条回答最多一份自愿反馈。只在正式试用组中记录去重用的不可读标识。
+CREATE TABLE IF NOT EXISTS answer_feedback (
+    trace_id    TEXT PRIMARY KEY REFERENCES traces(trace_id) ON DELETE CASCADE,
+    cohort      TEXT NOT NULL CHECK(cohort IN ('pilot','demo','other')),
+    participant TEXT,
+    role        TEXT NOT NULL,
+    outcome     TEXT NOT NULL CHECK(outcome IN ('resolved','unresolved')),
+    created_at  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_feedback_time ON answer_feedback(created_at);

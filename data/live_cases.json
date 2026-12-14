@@ -5,7 +5,8 @@
     "route": "jiaowuzhushou",
     "service": "在读证明",
     "fact": "[1一]个工作日",
-    "source": "jw-01|教务(?:处)?办事指南"
+    "source": "jw-01|教务(?:处)?办事指南",
+    "auto_provider": "faq"
   },
   {
     "id": "XG1",
@@ -13,7 +14,8 @@
     "route": "xuegongzhushou",
     "service": "奖助学金申请",
     "fact": "10000元|1万元|一万元",
-    "source": "xg-0[26]|奖助学金与(?:家庭经济)?困难认定指南|学工办事指南|学生工作处办事指南"
+    "source": "xg-0[26]|奖助学金与(?:家庭经济)?困难认定指南|学工办事指南|学生工作处办事指南",
+    "auto_provider": "faq"
   },
   {
     "id": "HQ1",
@@ -21,7 +23,8 @@
     "route": "houqinzhushou",
     "service": "",
     "fact": "0?8[:：]00.*22[:：]00",
-    "source": "ts-04|图书馆服务指南"
+    "source": "ts-04|图书馆服务指南",
+    "auto_provider": "faq"
   },
   {
     "id": "JW2",
@@ -29,7 +32,8 @@
     "route": "jiaowuzhushou",
     "service": "成绩单打印",
     "fact": "[两二2]份",
-    "source": "jw-01|教务(?:处)?办事指南"
+    "source": "jw-01|教务(?:处)?办事指南",
+    "auto_provider": "faq"
   },
   {
     "id": "XG2",
@@ -37,7 +41,8 @@
     "route": "xuegongzhushou",
     "service": "奖助学金申请",
     "fact": "6000元|六千元",
-    "source": "xg-0[26]|奖助学金与(?:家庭经济)?困难认定指南|学工办事指南|学生工作处办事指南"
+    "source": "xg-0[26]|奖助学金与(?:家庭经济)?困难认定指南|学工办事指南|学生工作处办事指南",
+    "auto_provider": "faq"
   },
   {
     "id": "HQ2",
@@ -45,7 +50,8 @@
     "route": "houqinzhushou",
     "service": "校园卡补办",
     "fact": "挂失.*(终端|窗口|服务中心|服务大厅|线上)|终端.*挂失",
-    "source": "xk-05|校园卡服务指南"
+    "source": "xk-05|校园卡服务指南",
+    "auto_provider": "faq"
   },
   {
     "id": "XG3",
@@ -53,7 +59,8 @@
     "route": "xuegongzhushou",
     "service": "奖助学金申请",
     "fact": "(?=.*国家奖学金.{0,35}(?:10000元|1万元|一万元))(?=.*励志奖学金.{0,35}(?:6000元|六千元))(?=.*财教.{0,8}181号)",
-    "source": "xg-0[26]|奖助学金与(?:家庭经济)?困难认定指南|学工办事指南|学生工作处办事指南"
+    "source": "xg-0[26]|奖助学金与(?:家庭经济)?困难认定指南|学工办事指南|学生工作处办事指南",
+    "auto_provider": "agentarts"
   },
   {
     "id": "HQ3",
@@ -61,7 +68,8 @@
     "route": "houqinzhushou",
     "service": "宿舍调换",
     "fact": "[三3]个工作日",
-    "source": "hq-06|场地(?:预约)?与宿舍事务指南"
+    "source": "hq-06|场地(?:预约)?与宿舍事务指南",
+    "auto_provider": "faq"
   },
   {
     "id": "XG4",
@@ -69,7 +77,8 @@
     "route": "xuegongzhushou",
     "service": "请假销假",
     "fact": "辅导员",
-    "source": "xg-02|学工办事指南|学生工作处办事指南"
+    "source": "xg-02|学工办事指南|学生工作处办事指南",
+    "auto_provider": "faq"
   },
   {
     "id": "HQ4",
@@ -77,6 +86,7 @@
     "route": "houqinzhushou",
     "service": "场地预约",
     "fact": "[1一]天",
-    "source": "hq-06|场地(?:预约)?与宿舍事务指南"
+    "source": "hq-06|场地(?:预约)?与宿舍事务指南",
+    "auto_provider": "faq"
   }
 ]

@@ -53,12 +53,14 @@
                 @click="openApply(choice)">{{ choice.name }}</el-button>
             </div>
             <div v-if="msg.role === 'bot' && !msg.lab" class="actions next">
+              <el-button v-if="msg.expand" size="small" :disabled="loading" @click="send(msg.expand, 'detail')">请 AgentArts 详细解答</el-button>
               <el-button v-if="msg.retry" size="small" :disabled="loading" @click="send(msg.retry)">重新提问</el-button>
               <el-button v-if="msg.service" type="primary" plain size="small" @click="openApply(msg.service, msg.draft)">
                 办理{{ msg.service.name }}<el-icon><ArrowRight /></el-icon>
               </el-button>
               <router-link v-if="msg.link" :to="msg.link[0]">{{ msg.link[1] }} →</router-link>
             </div>
+            <AnswerFeedback v-if="msg.feedback" :feedback="msg.feedback" />
           </div>
         </div>
         <div v-if="loading && preview" class="preview">
@@ -99,6 +101,7 @@ import ApplyDialog from '@/components/ApplyDialog.vue'
 import { routeLabRequest } from '@/utils/labwise'
 import LabWiseEntry from '@/components/LabWiseEntry.vue'
 import ServicePlan from './ServicePlan.vue'
+import AnswerFeedback from './AnswerFeedback.vue'
 
 const initial = ref(null)
 const user = useUserStore()
@@ -143,7 +146,7 @@ function nextStep(res, q) {
     if (res.branch === 'guide_repair') return { link: ['/repair', '去拍照报修'] }
     if (res.branch === 'aid_amount') return { link: [{ path: '/decision', query: { topic: '资助' } }, '核对资助资格'] }
     if (res.branch === 'decision') return { link: ['/decision', '填写信息核对资格'] }
-    if (res.branch === 'knowledge') {
+    if (['knowledge', 'faq'].includes(res.branch)) {
       const plan = res.mcp?.status === 'ok' && res.mcp.tool === 'plan_service' && res.mcp.plan
       if (plan) {
         const service = catalog.find(s => s.name === plan.service)
@@ -167,7 +170,7 @@ function nextStep(res, q) {
 }
 
 function formatAnswer(res, q) {
-  const origins = { policy: '资助政策库', agentarts: '华为云 AgentArts', model: '指南问答', extract: '本地指南摘录', local: '校内服务' }
+  const origins = { faq: '校内指南直答', policy: '资助政策库', agentarts: '华为云 AgentArts', model: '指南问答', extract: '本地指南摘录', local: '校内服务' }
   const sources = res.provider === 'agentarts' ? [] : (res.sources || [])
   const refs = [...new Set(sources.map(s => [s.doc, s.section].filter(Boolean).join(' · ')))]
   const text = (res.answer_body || res.answer).replace(/\*\*([^*\n]+)\*\*/g, '$1')
@@ -175,6 +178,8 @@ function formatAnswer(res, q) {
     role: 'bot', text, refs, origin: origins[res.provider] || '校园问答',
     agent: res.agent === 'AgentArts' ? '' : res.agent,
     time: res.latency_ms > 0 ? (res.latency_ms < 100 ? '少于 0.1 秒' : (res.latency_ms / 1000).toFixed(1) + ' 秒') : '',
+    expand: res.provider === 'faq' ? q : null,
+    feedback: res.feedback ? { ...res.feedback, trace_id: res.trace_id } : null,
     degraded: res.degraded, ...nextStep(res, q)
   }
 }
@@ -240,10 +245,11 @@ async function previewGuide(q, request) {
   } catch { /* 预览不可用时保留正常问答 */ }
 }
 
-async function send(preset) {
+async function send(preset, mode = 'auto') {
   const q = preset || question.value.trim()
   if (!q || loading.value) return
-  const lab = routeLabRequest(q, messages.value.at(-1)?.lab)
+  const previous = messages.value.at(-1)
+  const lab = routeLabRequest(q, previous?.lab)
   messages.value.push({ role: 'user', text: q })
   if (!preset) question.value = ''
   if (lab) {
@@ -263,12 +269,15 @@ async function send(preset) {
   }, 600)
   scrollBottom()
   try {
-    const res = await aiChat({ question: q, conversation_id: conversationId }, request.signal)
+    // 直答不建立云端会话。仅对指代上一问的短追问补充已匹配的公开问题。
+    const followUp = !preset && previous?.expand && /^(那|它|这个|还要|还需|英文版|中文版|要多久|要带)/.test(q)
+    const text = followUp ? '关于“' + previous.expand + '”，' + q : q
+    const res = await aiChat({ question: text, mode, conversation_id: conversationId }, request.signal)
     if (request.signal.aborted) return
     if (!res?.answer) throw new Error('empty')
     aiUp.value = true
     messages.value.push(formatAnswer(res, q))
-    if (res.degraded) conversationId = newId()
+    if (res.degraded || res.provider === 'faq') conversationId = newId()
   } catch {
     if (request.signal.aborted) return
     aiUp.value = false
@@ -490,6 +499,7 @@ onMounted(() => {
 }
 
 .next { flex-wrap: wrap; }
+.next :deep(.el-button + .el-button) { margin-left: 0; }
 .next:not(:empty) {
   margin-top: 10px;
 }

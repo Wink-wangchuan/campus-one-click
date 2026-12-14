@@ -208,6 +208,28 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual(confirmed["ticket"]["source"], "photo")
         self.assertEqual(confirmed["ticket"]["vision"], vision)
 
+    def test_pilot_feedback(self):
+        with patch.dict("os.environ", {"CAMPUS_PILOT_USERS": "student-a"}):
+            status, chat = self.post("/api/chat", {"question": "图书馆几点开门？", "mode": "auto"})
+            self.assertEqual(status, 200)
+            self.assertEqual(chat["provider"], "faq")
+            self.assertEqual(chat["feedback"]["cohort"], "pilot")
+            self.assertEqual(self.get("/api/pilot")[0], 403)
+            feedback = {"trace_id": chat["trace_id"], "receipt": chat["feedback"]["receipt"],
+                        "outcome": "resolved", "cohort": "other"}
+            self.assertEqual(self.post("/api/feedback", feedback, "student-b")[0], 403)
+            self.assertEqual(self.post("/api/feedback", dict(feedback, outcome="bad"))[0], 400)
+            for state in ("unresolved", "resolved", "resolved"):
+                self.assertEqual(self.post("/api/feedback", dict(feedback, outcome=state))[0], 200)
+            data = self.get("/api/pilot", "admin")[1]
+            self.assertEqual(data["groups"]["pilot"]["participants"], 1)
+            self.assertEqual(data["groups"]["pilot"]["responses"], 1)
+            self.assertEqual(data["groups"]["pilot"]["resolved"], 1)
+            self.assertNotIn("student-a", json.dumps(data))
+            self.assertGreaterEqual(data["latency"]["faq"]["n"], 1)
+            self.assertEqual(self.post("/api/feedback", dict(feedback, outcome="withdraw"))[0], 200)
+            self.assertNotIn("pilot", self.get("/api/pilot", "admin")[1]["groups"])
+
     def test_invalid_input(self):
         self.assertEqual(self.post("/api/chat", b"[]")[0], 400)
         self.assertEqual(self.post("/api/chat", {"question": "你好", "image_path": "private.png"})[0], 404)

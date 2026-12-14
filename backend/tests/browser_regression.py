@@ -130,16 +130,27 @@ def main():
                 page.locator(".suggestion").first.click()
                 plan = page.locator(".plan")
                 plan.wait_for()
+                expect(page.locator(".origin")).to_contain_text("校内指南直答")
+                feedback = page.locator(".feedback").first
+                expect(feedback).to_contain_text("演示反馈")
+                feedback.get_by_text("已解决", exact=True).click()
+                expect(feedback).to_contain_text("已记录")
+                feedback.get_by_text("撤回", exact=True).click()
+                expect(feedback).not_to_contain_text("已记录")
+                page.get_by_text("请 AgentArts 详细解答", exact=True).click()
+                expect(page.locator(".origin").last).to_contain_text("华为云 AgentArts")
+                plan = page.locator(".plan").first
                 plan.get_by_text("实习", exact=True).click()
                 plan.get_by_text("2", exact=True).click()
                 expect(plan).to_contain_text("份数 · 2")
-                page.get_by_text("办理在读证明").click()
+                page.get_by_text("办理在读证明").first.click()
                 dialog = page.locator(".el-dialog").filter(visible=True).first
                 expect(dialog).to_contain_text("实习")
                 expect(dialog.locator("input[type=number]")).to_have_value("2")
                 page.keyboard.press("Escape")
                 page.get_by_text("新对话").click()
                 ask("成绩单每学期免费几份？")
+                plan = page.locator(".plan")
                 plan.get_by_text("升学", exact=True).click()
                 plan.get_by_text("中英文", exact=True).click()
                 plan.get_by_text("3", exact=True).click()
@@ -301,6 +312,14 @@ def main():
                         box.press("Enter")
                     expect(entry).to_have_count(4)
                     assert len(page.context.pages) == 1
+                page.close()
+                page = browser.new_page(viewport={"width": 1280, "height": 860})
+                page.set_default_timeout(6000)
+                page.on("pageerror", lambda e: errors.append(str(e)))
+                sign_in("admin")
+                page.goto(url + "/admin/ops")
+                expect(page.locator(".pilot")).to_contain_text("师生试用反馈")
+                expect(page.locator(".pilot")).to_contain_text("指南直答")
                 assert not errors, errors
                 print(
                     "PASS browser: guided applications, scholarship, validation, 4 widths, natural language, scope and lab link"

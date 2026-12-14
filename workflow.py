@@ -33,6 +33,7 @@ from plugins import call_tool, TOOLS
 from config import HIT_THRESHOLD, LLM_MODE
 from vision_plugin import analyze_fault_image          # 图像理解（"能看"）
 from mcp_client import call_tool as call_mcp, ToolUnavailable
+from agentarts.campus_mcp.campus_public.lookup import lookup as lookup_faq
 from decision import decide as run_decision            # 政策规则推理（"能算"）
 
 
@@ -367,7 +368,21 @@ def node_aid(state, tracer):
                  answer="\n".join(p["name"] + " · " + p["amount"] for p in policies)
                         + "。具体金额以当年学校通知或经办机构审核为准。",
                  sources=[{"doc": p["name"], "section": p["source"]} for p in policies])
+    tracer.spans[-1]["attrs"].update(provider="policy")
     tracer.use_tool("policy_amounts")
+
+
+def node_faq(state, tracer):
+    """本地指南的完整问答对。只在用户选择快捷回答、且问题等价时使用。"""
+    row = state["faq"]
+    state.update(provider="faq", answer=row["answer"], hit=True,
+                 sources=[{k: row[k] for k in ("doc", "doc_id", "section")}],
+                 context=row["answer"])
+    # 文档归属决定本地办理清单。workflow 仍只记录真实云端事件。
+    dept = row["doc_id"].split("-")[0]
+    state["local_department"] = {"jw": "jiaowuzhushou", "xg": "xuegongzhushou",
+                                 "hq": "houqinzhushou", "xk": "houqinzhushou"}.get(dept)
+    tracer.spans[-1]["attrs"].update(provider="faq", document=row["doc_id"])
 
 
 def node_judge(state, tracer):
@@ -395,6 +410,8 @@ def node_judge(state, tracer):
     elif amounts := _aid_amounts(state["question"]):
         state["branch"] = "aid_amount"
         state["aid_amounts"] = amounts
+    elif state.get("fast") and (faq := lookup_faq(state["question"])):
+        state.update(faq=faq, branch="faq")
     elif state["hit"] or LLM_MODE.lower() == "agentarts":
         # 平台有自己的检索与会话上下文，追问可能没有本地关键词。
         state["branch"] = "knowledge"
@@ -584,9 +601,10 @@ def node_message(state, tracer):
 
 
 def node_service_plan(state, tracer):
-    """云端回答完成后按实际工作流生成只读建议，不将本地建议混作云端引用。"""
+    """用命中的本地指南或云端工作流决定部门，建议只读。"""
     try:
-        plan = call_mcp("plan_service", {"workflow": state["workflow"], "question": state["question"]})
+        department = state.get("local_department") or state["workflow"]
+        plan = call_mcp("plan_service", {"workflow": department, "question": state["question"]})
     except ToolUnavailable:
         state["mcp"] = {"tool": "plan_service", "status": "unavailable"}
         return
@@ -640,10 +658,11 @@ def build_workflow() -> Workflow:
              condition=lambda s: not s.get("safety", {}).get("blocked") and s["intent"] != "decision"),
         Node("自助方案节点", node_selfhelp, condition=lambda s: s["intent"] == "photo_repair"),
         Node("判断节点", node_judge),
+        Node("指南直答", node_faq, condition=lambda s: s["branch"] == "faq"),
         Node("资助标准核对", node_aid, condition=lambda s: s["branch"] == "aid_amount"),
         Node("大模型节点", node_llm, condition=lambda s: s["branch"] == "knowledge"),
         Node("MCP 办事引导", node_service_plan,
-             condition=lambda s: s.get("provider") == "agentarts" and s.get("workflow") in
+             condition=lambda s: s.get("local_department") or s.get("provider") == "agentarts" and s.get("workflow") in
              ("jiaowuzhushou", "xuegongzhushou", "houqinzhushou")),
         Node("插件节点", node_tool, condition=lambda s: s["branch"] in ("tool", "vision_ok")),
         Node("决策节点", node_decision, condition=lambda s: s["branch"] == "decision"),

@@ -90,6 +90,23 @@ class AgentArtsTest(unittest.TestCase):
         self.assertFalse(result["degraded"])
         self.assertEqual(json.loads(self.http.call_args.args[0].data), {"inputs": {"query": "在读证明多久能开出来？"}})
 
+    def test_fast_answers_are_exact_and_never_claim_cloud_routing(self):
+        user = {"user_id": "student", "role": "学生"}
+        def ask(q, mode="auto"):
+            return service.api_chat({"mode": mode, "question": q, "no_ticket": True}, user)
+        answer = ask("请问，在读证明多久能开出来？")
+        self.assertEqual(answer["provider"], "faq")
+        self.assertEqual(answer["workflow"], "")
+        self.assertEqual(answer["sources"][0]["doc_id"], "jw-01")
+        self.assertIn("1 个工作日", answer["answer"])
+        self.assertEqual(answer["mcp"]["plan"]["service"], "在读证明")
+        self.assertEqual(answer["feedback"]["cohort"], "demo")
+        self.http.assert_not_called()
+        for q, mode in [("在读证明多久能开出来？", "detail"), ("国庆当天图书馆几点开门？", "auto"),
+                        ("图书馆几点开门，能借几本书？", "auto")]:
+            self.assertEqual(ask(q, mode)["provider"], "agentarts")
+        self.assertEqual(self.http.call_count, 3)
+
     def test_runtime_to_readonly_tool(self):
         result = self.ask()
         self.assertIn("mcp:plan_service", result["tools"])
