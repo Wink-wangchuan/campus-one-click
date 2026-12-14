@@ -24,7 +24,8 @@
 
           <div v-for="(turn, idx) in history" :key="idx" class="turn">
             <div class="bubble user">{{ turn.query }}</div>
-            <div v-if="turn.results.length" class="bubble bot">
+            <LabWiseEntry v-if="turn.lab" :direct="turn.lab === 'open'" />
+            <div v-else-if="turn.results.length" class="bubble bot">
               <p class="bot-lead">为你匹配到 {{ turn.results.length }} 个事项：</p>
               <div class="match-list">
                 <div
@@ -61,7 +62,7 @@
             resize="none"
             maxlength="200"
             placeholder="例如：我要开一份在读证明，用于实习"
-            @keydown.enter.exact.prevent="submit"
+            @keydown.enter.exact="onEnter"
           />
           <el-button type="primary" :loading="loading" @click="submit">
             <el-icon><Promotion /></el-icon> 识别
@@ -105,6 +106,8 @@ import { computed, nextTick, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { matchServices } from '@/api'
+import { routeLabRequest } from '@/utils/labwise'
+import LabWiseEntry from '@/components/LabWiseEntry.vue'
 import { useUserStore } from '@/store/user'
 import ApplyDialog from '@/components/ApplyDialog.vue'
 
@@ -122,6 +125,7 @@ const tips = [
   '我要开在读证明，用于实习',
   '我想申请国家助学金',
   '下周要借多媒体教室办活动',
+  '我想预约机房',
   '我想换宿舍',
   '校园卡丢了怎么补办'
 ]
@@ -131,13 +135,20 @@ function useTip(tip) {
   submit()
 }
 
+function onEnter(event) {
+  if (event.isComposing || event.keyCode === 229) return
+  event.preventDefault()
+  submit()
+}
+
 async function submit() {
   const q = query.value.trim()
   if (!q || loading.value) return
   loading.value = true
   try {
-    const results = (await matchServices(q)) || []
-    history.value.push({ query: q, results })
+    const lab = routeLabRequest(q, history.value.at(-1)?.lab)
+    const results = lab ? [] : (await matchServices(q)) || []
+    history.value.push({ query: q, results, lab })
     query.value = ''
     await nextTick()
     document.querySelector('.console-body')?.scrollTo({ top: 999999, behavior: 'smooth' })

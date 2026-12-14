@@ -102,6 +102,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { listServices } from '@/api'
+import { labLink } from '@/utils/labwise'
 import { useUserStore } from '@/store/user'
 import ApplyDialog from '@/components/ApplyDialog.vue'
 
@@ -118,12 +119,6 @@ const current = ref(null)
 const applyVisible = ref(false)
 
 // 大厅外链不进入校内申请、审批或统计流程。
-const labLink = {
-  href: 'https://lab.nebulark.me/',
-  target: '_blank',
-  rel: 'noopener noreferrer',
-  'aria-label': '实验室机房预约（在新标签页打开）'
-}
 const lab = {
   code: 'external-lab',
   name: '实验室机房预约',
@@ -131,7 +126,7 @@ const lab = {
   department: 'lab.nebulark.me',
   sla: '外部系统',
   summary: '前往实验室预约系统，选择机房和使用时段。',
-  keywords: ['实验室预约', '预约实验室', '预约机房', '电脑室', '计算机房', '上机', 'lab']
+  keywords: ['实验室预约', '预约实验室', '预约机房', '电脑室', '计算机房', '上机', 'labwise']
 }
 const catalog = computed(() => {
   const items = [...services.value]

@@ -261,6 +261,46 @@ def main():
                 expect(lab).to_have_count(0)
                 page.locator(".service-card").filter(has_text="在读证明").first.click()
                 expect(page.locator(".el-drawer:visible")).to_contain_text("在读证明")
+                # 三个入口都走同一个外链。模拟目标站，校验跳转时不携带提问或身份。
+                requests = []
+                page.on("request", lambda r: requests.append(r.url.split("?")[0]))
+                for path, selector, shortcut in (
+                    ("/assistant", ".composer textarea", ".tip-item:has-text('我想预约机房')"),
+                    ("/chat", ".chat-input textarea", ".lab-shortcut"),
+                ):
+                    page.goto(url + path)
+                    box = page.locator(selector)
+                    box.wait_for()
+                    requests.clear()
+                    with page.expect_popup() as popup:
+                        page.locator(shortcut).click()
+                    expect(popup.value).to_have_url("https://lab.nebulark.me/")
+                    popup.value.close()
+                    entry = page.locator(".lab-entry")
+                    expect(entry).to_have_count(1)
+                    expect(entry.locator("a")).to_have_attribute("href", "https://lab.nebulark.me/")
+                    box.fill("怎么预约实验室？")
+                    box.press("Enter")
+                    expect(entry).to_have_count(2)
+                    expect(entry.last).to_contain_text("在新标签页打开")
+                    assert len(page.context.pages) == 1
+                    for text in ("那就帮我打开", "我想预约明天下午的机房"):
+                        box.fill(text)
+                        with page.expect_popup() as popup:
+                            box.press("Enter")
+                        expect(popup.value).to_have_url("https://lab.nebulark.me/")
+                        popup.value.close()
+                    expect(entry).to_have_count(4)
+                    expect(page).to_have_url(url + path)
+                    assert not any(req.endswith(("/ai/chat", "/services/match")) for req in requests)
+                    expect(page.locator(".el-dialog:visible")).to_have_count(0)
+                    box.fill("我想预约教室")
+                    with page.expect_request(
+                        lambda r: r.url.split("?")[0].endswith(("/ai/chat", "/services/match"))
+                    ):
+                        box.press("Enter")
+                    expect(entry).to_have_count(4)
+                    assert len(page.context.pages) == 1
                 assert not errors, errors
                 print(
                     "PASS browser: guided applications, scholarship, validation, 4 widths, natural language, scope and lab link"

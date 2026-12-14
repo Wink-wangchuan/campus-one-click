@@ -23,18 +23,23 @@
               <el-icon><component :is="icon" /></el-icon>
               <span><strong>{{ title }}</strong>{{ text }}</span>
             </button>
+            <button class="suggestion lab-shortcut" @click="send('我想预约机房')">
+              <el-icon><Monitor /></el-icon>
+              实验室机房预约 · LabWise ↗
+            </button>
           </div>
         </div>
 
         <div v-for="(msg, idx) in messages" :key="idx" class="msg" :class="msg.role">
           <span v-if="msg.role === 'bot'" class="bot-avatar"><el-icon><ChatDotRound /></el-icon></span>
           <div class="msg-body">
+            <LabWiseEntry v-if="msg.lab" :direct="msg.lab === 'open'" />
             <div v-if="msg.origin" class="origin">
               <strong>{{ msg.origin }}</strong>
               <span v-if="msg.agent">{{ msg.agent }}</span>
               <span v-if="msg.time">{{ msg.time }}</span>
             </div>
-            <div class="bubble">{{ msg.text }}</div>
+            <div v-if="msg.text" class="bubble">{{ msg.text }}</div>
             <div v-if="msg.degraded" class="notice">本次未能取得 AgentArts 回答，已改用本地指南。再次提问时请写明事项。</div>
             <details v-if="msg.refs?.length" class="refs" @toggle="scrollIfLast(idx)">
               <summary>查阅依据 · {{ msg.refs.length }} 个小节</summary>
@@ -47,7 +52,7 @@
               <el-button v-for="choice in msg.choices" :key="choice.code" size="small"
                 @click="openApply(choice)">{{ choice.name }}</el-button>
             </div>
-            <div v-if="msg.role === 'bot'" class="actions next">
+            <div v-if="msg.role === 'bot' && !msg.lab" class="actions next">
               <el-button v-if="msg.retry" size="small" :disabled="loading" @click="send(msg.retry)">重新提问</el-button>
               <el-button v-if="msg.service" type="primary" plain size="small" @click="openApply(msg.service, msg.draft)">
                 办理{{ msg.service.name }}<el-icon><ArrowRight /></el-icon>
@@ -91,6 +96,8 @@ import { aiChat, health, listServices, kbSearch } from '@/api'
 import { useUserStore } from '@/store/user'
 import ApplyDialog from '@/components/ApplyDialog.vue'
 
+import { routeLabRequest } from '@/utils/labwise'
+import LabWiseEntry from '@/components/LabWiseEntry.vue'
 import ServicePlan from './ServicePlan.vue'
 
 const initial = ref(null)
@@ -236,8 +243,14 @@ async function previewGuide(q, request) {
 async function send(preset) {
   const q = preset || question.value.trim()
   if (!q || loading.value) return
+  const lab = routeLabRequest(q, messages.value.at(-1)?.lab)
   messages.value.push({ role: 'user', text: q })
   if (!preset) question.value = ''
+  if (lab) {
+    messages.value.push({ role: 'bot', lab })
+    scrollBottom()
+    return
+  }
   loading.value = true
   elapsed.value = 0
   const started = Date.now()
@@ -352,6 +365,13 @@ onMounted(() => {
   display: flex;
   align-items: flex-start;
   gap: 10px;
+}
+
+.suggestion.lab-shortcut {
+  grid-column: 1 / -1;
+  align-items: center;
+  color: var(--accent);
+  padding-block: 9px;
 }
 
 .suggestion .el-icon {
