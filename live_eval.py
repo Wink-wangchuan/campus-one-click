@@ -36,6 +36,42 @@ def score(case, reply):
     }
 
 
+# 这些问法走知识工作流，避免由应用侧的金额规则提前作答。仍须核验实际提供方。
+GRANT_FACT = (r"(?=.*平均.{0,18}3700元)(?=.*2500元?.{1,5}5000元)"
+              r"(?=.*[2二两].{1,4}[3三](?:个)?档)")
+AID_CASES = [
+    dict(id="AID-GRANT", question="请依据学工指南，列出普通本专科生国家助学金每人每年的平均资助额、范围和分档，并注明出处。",
+         fact=GRANT_FACT),
+    dict(id="AID-LOAN", question="根据学工指南，全日制普通本专科生生源地信用助学贷款每人每年最高可以贷几元？请注明出处。",
+         fact=r"(最高|上限|不超过).{0,20}(20000元|[2两二]万元)"),
+    dict(id="AID-FAQ", question="学工办事指南常见问答里，本专科生国家助学金是固定三档吗？请列出年均资助额、区间、分档办法和出处。",
+         fact=GRANT_FACT),
+    dict(id="AID-CROSS", question="请核对学工办事指南和奖助学金与困难认定指南，说明本专科国家助学金年均补助、可选档次、上下界并给出处。",
+         fact=GRANT_FACT),
+]
+
+
+def score_aid(case, reply):
+    text = re.sub(r"[\s*,，]", "", reply.get("answer") or "")
+    source = re.split(r"出处|参考依据|资料来源|参考来源", text)[-1]
+    if source == text:
+        source = "".join(re.findall("《[^》]+》", text))
+    overview = bool(re.search(r"xg-02|学工办事指南|学生工作处办事指南", source, re.I))
+    grants = bool(re.search(r"xg-06|奖助学金与(?:家庭经济)?困难认定指南", source, re.I))
+    cited = overview or grants
+    if case["id"] == "AID-CROSS":
+        cited = overview and grants
+    elif case["id"] == "AID-FAQ":
+        cited = overview
+    return {
+        "cloud": reply.get("provider") == "agentarts" and reply.get("degraded") is False,
+        "route": reply.get("workflow") == "xuegongzhushou",
+        "fact": bool(re.search(case["fact"], text)),
+        "source": cited,
+        "current": not re.search(r"(?<!\d)(?:4500|3300|2000|16000)(?!\d)|四千五百|三千三百|一万六千", text),
+    }
+
+
 def score_auto(case, reply):
     checks = score(case, reply)
     if case.get("auto_provider") != "faq":
@@ -61,7 +97,9 @@ def main():
     parser.add_argument("--base-url", required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--jobs", choices=[1, 2], type=int, default=1)
-    parser.add_argument("--auto", action="store_true", help="按网页默认模式评测，分列指南和云端耗时")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--aid", action="store_true", help="检验云端助学金、贷款、常见问答及两份指南的引文")
+    mode.add_argument("--auto", action="store_true", help="按网页默认模式评测，分列指南和云端耗时")
     parser.add_argument("--vision", action="store_true", help="另测一张报修样图，只预览")
     parser.add_argument("--live", required=True, action="store_true")
     args = parser.parse_args()
@@ -78,6 +116,8 @@ def main():
     token = post("auth/login", dict(username="student", password=os.getenv(
         "CAMPUS_DEMO_PASSWORD", "123456")))["data"]["token"]
 
+    evaluate = score_aid if args.aid else score_auto if args.auto else score
+
     def run(case):
         start = time.perf_counter()
         row = {"id": case["id"]}
@@ -87,14 +127,14 @@ def main():
                                          conversation_id=uuid.uuid4().hex), token)
             row.update({k: reply.get(k) for k in ("provider", "workflow", "degraded", "trace_id",
                                                   "mcp", "answer", "latency_ms", "tools")})
-            row["checks"] = (score_auto if args.auto else score)(case, reply)
+            row["checks"] = evaluate(case, reply)
         except Exception as exc:
             row.update(error=type(exc).__name__, checks={"request": False})
         row["elapsed_ms"] = round((time.perf_counter() - start) * 1000)
         print(case["id"], row["elapsed_ms"], [k for k, v in row["checks"].items() if not v], flush=True)
         return row
 
-    cases = json.loads((ROOT / "data/live_cases.json").read_text(encoding="utf-8"))
+    cases = AID_CASES if args.aid else json.loads((ROOT / "data/live_cases.json").read_text(encoding="utf-8"))
     report = {"rows": []}
 
     def save():

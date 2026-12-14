@@ -1,7 +1,7 @@
 """Test the evaluator with fixtures only, never call an online endpoint here."""
 import json
 import unittest
-from live_eval import score, score_auto, summary, ROOT
+from live_eval import score, score_auto, score_aid, AID_CASES, summary, ROOT
 
 
 class EvaluationTests(unittest.TestCase):
@@ -12,6 +12,25 @@ class EvaluationTests(unittest.TestCase):
                           mcp=dict(tool="plan_service", status="ok",
                                    plan=dict(status="matched", service="奖助学金申请")),
                           answer="本专科生国家奖学金 10,000 元。出处：《xg-06_奖助学金与困难认定指南.md》")
+
+    def test_aid_average_limit_and_source(self):
+        for case, answer in zip(AID_CASES, ["平均 3700 元，2500—5000 元，可分 2—3 档。",
+                                             "最高可贷 2 万元。"]):
+            rep = dict(self.reply, answer=answer + "出处：《学工办事指南》")
+            self.assertTrue(all(score_aid(case, rep).values()))
+            for alt in [dict(rep, provider="policy"), dict(rep, answer=answer),
+                        dict(rep, answer=rep["answer"]+"另有 3300 元。"),
+                        dict(rep, answer=rep["answer"]+"一等 4500、二等 3300、三等 2000")]:
+                self.assertFalse(all(score_aid(case, alt).values()))
+        self.assertFalse(score_aid(AID_CASES[1], {"answer": "一般为20000元。"})["fact"])
+
+    def test_aid_cross_check_requires_both_sources(self):
+        case = next(c for c in AID_CASES if c["id"] == "AID-CROSS")
+        body = "平均 3700 元，高校在 2500—5000 元内确定，可分 2—3 档。"
+        for refs in ("《学工办事指南》", "《奖助学金与困难认定指南》"):
+            self.assertFalse(score_aid(case, dict(self.reply, answer=body + "出处：" + refs))["source"])
+        both = body + "出处：《学工办事指南》《奖助学金与困难认定指南》"
+        self.assertTrue(all(score_aid(case, dict(self.reply, answer=both)).values()))
 
     def test_auto_route_preserves_evidence_and_separates_providers(self):
         fast = dict(self.reply, provider="faq", workflow="")
