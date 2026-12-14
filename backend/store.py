@@ -437,7 +437,7 @@ def save_decision(profile: dict, result: dict, answer_len: int) -> int:
     为什么：画像里有排名、分数这类个人信息，判定过程需要可复盘，
     但没有必要把原始数值长期留在库里——最小必要原则。
     """
-    masked = {k: _mask_value(v) for k, v in (profile or {}).items()}
+    masked = {k: "*" for k in (profile or {})}
     cur = db.execute(
         "INSERT INTO decisions(created_at,profile_keys,profile_masked,eligible_json,blocked_json,"
         "need_info_json,conflicts_json,sources_json,answer_len) VALUES(?,?,?,?,?,?,?,?,?)",
@@ -449,7 +449,8 @@ def save_decision(profile: dict, result: dict, answer_len: int) -> int:
          json.dumps([i["policy"]["name"] for i in result.get("need_info", [])], ensure_ascii=False),
          json.dumps([f"{c['a']} 与 {c['b']} 不可同时获得" for c in result.get("conflicts", [])],
                     ensure_ascii=False),
-         json.dumps(sorted({i["policy"].get("source", "") for i in result.get("eligible", [])}),
+         json.dumps(sorted({i["policy"].get("source", "") for status in ("eligible", "blocked", "need_info")
+                              for i in result.get(status, [])}),
                     ensure_ascii=False),
          int(answer_len)))
     return cur.lastrowid
@@ -550,6 +551,7 @@ def sha256_file(path: str) -> str:
 # ======================================================================
 # 兜底用的字段中文名（当库里还没导入 field_labels 时用它，保证接口不会返回空）
 FALLBACK_FIELD_LABELS = {
+    "comprehensive_rank_pct": "综合考评排名（前百分之几）",
     "grade": "年级", "gpa": "平均学分绩点", "gpa_rank_pct": "成绩排名（百分位，越小越好）",
     "avg_score": "学年平均成绩", "discipline": "违纪记录",
     "poverty_certified": "家庭经济困难认定", "failed_courses": "不及格课程门数",

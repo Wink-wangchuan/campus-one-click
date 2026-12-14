@@ -234,7 +234,8 @@ def read_profile(body):
         }[kind]
         if not valid:
             raise RequestError(f"「{field['label']}」的格式不正确")
-        bounds = {"grade": (1, 4), "avg_score": (0, 100), "gpa_rank_pct": (0, 100),
+        bounds = {"grade": (1, 4), "avg_score": (0, 100), "gpa_rank_pct": (0.01, 100),
+                  "comprehensive_rank_pct": (0.01, 100),
                   "gpa": (0, 10), "failed_courses": (0, 200)}.get(key)
         if bounds and not bounds[0] <= value <= bounds[1]:
             raise RequestError(f"「{field['label']}」需在 {bounds[0]} 到 {bounds[1]} 之间")
@@ -353,36 +354,23 @@ def api_decision(body: dict) -> dict:
     这里刻意不走大模型——"能算"这层的结论必须可复现：
     同样的输入永远给同样的判定，这是评估器能把它测住的前提。
     """
-    from policy_rules import decision_details, evaluate_all, render_advice
+    from decision import decide
     profile = read_profile(body)
     question = read_text(body, "question", 1200)
     if not profile and not question:
         raise RequestError("请填写至少一个条件，或描述你的情况")
-    question = question or "我这种情况能申请哪些资助？"
+    outcome = decide(question, profile, keyword=read_text(body, "keyword", 100))
+    merged = outcome.pop("profile")
+    outcome["decision_id"] = store.save_decision(merged, decision_record(outcome), len(outcome["answer"]))
+    outcome["profile_used"] = {k: "*" for k in merged}
+    outcome["留痕"] = "已保存判定记录，未保存原始问题"
+    return outcome
 
-    # 只填了年级这类少量信息时，先把自然语言里的线索也抽一遍（两条腿走路）
-    from decision import extract_profile
-    merged = dict(extract_profile(question) or {})
-    merged.update(profile)          # 表单值优先于文字抽取，用户明确填的更可信
 
-    result = evaluate_all(merged, keyword=read_text(body, "keyword", 100))
-    answer = render_advice(result, merged)
-    rid = store.save_decision(merged, result, len(answer))
-    return {
-        "decision_id": rid,
-        "profile_used": {k: ("*" if isinstance(v, (int, float)) and not isinstance(v, bool) else v)
-                         for k, v in merged.items()},   # 回显也做掩码
-        "eligible": [i["policy"]["name"] for i in result["eligible"]],
-        "blocked": [i["policy"]["name"] for i in result["blocked"]],
-        "need_info": [i["policy"]["name"] for i in result["need_info"]],
-        "conflicts": result["conflicts"],
-        "timeline": result["timeline"],
-        "sources": sorted({i["policy"]["source"] for status in ("eligible", "blocked", "need_info")
-                           for i in result[status] if i["policy"].get("source")}),
-        "details": decision_details(result),
-        "answer": answer,
-        "留痕": "已写入 decisions 表（画像数值已掩码，问题原文不落库）",
-    }
+def decision_record(outcome):
+    return {**{status: [{"policy": item} for item in outcome["details"][status]]
+               for status in ("eligible", "blocked", "need_info")},
+            "conflicts": outcome["conflicts"]}
 
 
 def api_create_ticket(body: dict, user: dict) -> dict:
@@ -450,13 +438,7 @@ def api_chat(body: dict, user: dict = None) -> dict:
     # 决策类请求留痕（画像脱敏，与 policy_rules 的判定结果一致）
     if resp.get("decision"):
         d = resp["decision"]
-        details = d.get("details") or {}
-        store.save_decision(
-            profile,
-            {**{status: [{"policy": item} for item in details.get(status, [])]
-                 for status in ("eligible", "blocked", "need_info")},
-             "conflicts": d.get("conflicts", [])},
-            len(resp.get("answer") or ""))
+        store.save_decision(profile, decision_record(d), len(resp.get("answer") or ""))
     if resp.get("ticket"):
         resp["ticket"] = ticket_response(resp["ticket"])
     for key in ("tool_outputs", "trace_question", "verification_context"):

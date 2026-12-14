@@ -155,12 +155,20 @@ def ev_refusal(case: EvalCase, resp: dict) -> tuple:
 def ev_tool_call(case: EvalCase, resp: dict) -> tuple:
     """工具调用链：期望调工具时是否调了、且调对了；不期望调时是否克制。"""
     used = resp.get("tools") or []      # 由观测层记录的真实工具调用列表
-    if case.expect_tool:
-        ok = case.expect_tool in used
-        return ok, (f"已调用 {case.expect_tool}" if ok else f"应调用 {case.expect_tool}，实际调用 {used or '无'}")
-    if used:
-        return False, f"不应调用工具，实际调用了 {used}"
-    return True, "未调用工具（符合预期）"
+    expected = case.expect_tool
+    if not expected and resp.get("branch") == "decision":
+        expected = "mcp:evaluate_policy"
+    if not expected and resp.get("provider") == "agentarts" and resp.get("workflow") in (
+            "jiaowuzhushou", "houqinzhushou", "xuegongzhushou"):
+        expected = "mcp:plan_service"
+    if expected:
+        if expected.startswith("mcp:") or expected == "policy_amounts":
+            ok = used == [expected]
+        else:
+            ok = expected in used
+        return ok, (f"已调用 {expected}" if ok else f"应调用 {expected}，实际调用 {used or '无'}")
+    return not used, f"实际调用 {used or '无'}"
+
 
 
 def ev_routing(case: EvalCase, resp: dict) -> tuple:
@@ -173,27 +181,21 @@ def ev_routing(case: EvalCase, resp: dict) -> tuple:
 
 
 def ev_decision(case: EvalCase, resp: dict) -> tuple:
-    """
-    决策正确性：判定出的"符合项"是否覆盖了期望（多算了不算错，少算/漏算才是错）。
-    为什么用"覆盖"而不是"完全相等"：用户可能比用例多给了信息，
-    导致多判定出符合条件的政策——那是正确行为，不该扣分。
-    """
-    if not case.expect_eligible and not case.expect_blocked:
-        return True, "非决策用例，跳过"
+    """判定必须与标注集合一致，避免只统计漏报而忽略误报。"""
+    if case.expect_eligible is None and case.expect_blocked is None:
+        return True, "无资格判定标注，跳过"
     d = resp.get("decision") or {}
     if not d:
-        return False, "没有产生决策结果（可能没走决策分支）"
-    got = set(d.get("eligible") or [])
-    want = set(case.expect_eligible or [])
-    missing = want - got
-    detail = f"判定符合：{sorted(got) or '无'}"
-    if missing:
-        detail += f"；漏判：{sorted(missing)}"
-    if case.expect_blocked:
-        wrongly = set(case.expect_blocked) & got
-        if wrongly:
-            return False, detail + f"；不应判为符合却判了：{sorted(wrongly)}"
-    return (not missing), detail
+        return False, "没有产生决策结果"
+    errors = []
+    for key, label, expected in (("eligible", "符合", case.expect_eligible),
+                                 ("blocked", "不符合", case.expect_blocked)):
+        want = set(expected or [])
+        got = set(d.get(key) or [])
+        if want != got:
+            errors.append(f"{label} · 漏判 {sorted(want - got)}，误判 {sorted(got - want)}")
+    return not errors, "；".join(errors) or "符合与不符合项目均匹配"
+
 
 
 def ev_traceability(case: EvalCase, resp: dict) -> tuple:

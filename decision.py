@@ -33,6 +33,8 @@ PROFILE_FIELDS = [
     {"key": "gpa", "label": "平均学分绩点", "type": "float", "example": 2.8},
     {"key": "gpa_rank_pct", "label": "成绩排名（百分位）", "type": "float", "example": 18,
      "hint": "越小越好，前 10% 填 10"},
+    {"key": "comprehensive_rank_pct", "label": "综合考评排名（百分位）",
+     "type": "float", "example": 9, "hint": "独立于成绩排名，前 10% 填 10"},
     {"key": "avg_score", "label": "学年平均成绩", "type": "float", "example": 82},
     {"key": "discipline", "label": "违纪记录", "type": "str", "example": "无",
      "hint": "无 / 有"},
@@ -40,6 +42,7 @@ PROFILE_FIELDS = [
     {"key": "failed_courses", "label": "不及格课程门数", "type": "int", "example": 0},
     {"key": "credits_ok", "label": "学分已修满", "type": "bool", "example": False},
     {"key": "defense_ok", "label": "答辩已通过", "type": "bool", "example": False},
+    {"key": "transfer_exam", "label": "已通过转入学院考核", "type": "bool", "example": True},
     {"key": "transfer_quota", "label": "转入专业有名额", "type": "bool", "example": True},
 ]
 
@@ -51,13 +54,6 @@ PROFILE_FIELDS = [
 # 在 AgentArts 上，这一步应该交给"大模型节点"：让模型输出 JSON（结构化抽取），
 # 规则抽取只作为兜底。两者结合是官方文档里推荐的做法。
 _GRADE_MAP = {"大一": 1, "大二": 2, "大三": 3, "大四": 4, "一年级": 1, "二年级": 2, "三年级": 3, "四年级": 4}
-_NEG = ["没", "无", "没有", "未", "不"]
-
-
-def _negated(text: str, idx: int, span: int = 6) -> bool:
-    """判断某个关键词前面一小段里有没有否定词（用来区分"没违纪"和"违纪"）。"""
-    seg = text[max(0, idx - span):idx]
-    return any(n in seg for n in _NEG)
 
 
 def extract_profile(text: str) -> dict:
@@ -72,97 +68,85 @@ def extract_profile(text: str) -> dict:
         if k in text:
             p["grade"] = v
             break
-    m = re.search(r"第([一二三四1-4])学期", text)
-    if "grade" not in p and m:
-        p["grade"] = {"一": 1, "二": 2, "三": 3, "四": 4}.get(m.group(1), None)
-
-    # 成绩排名：排名 18% / 前 10%
-    m = re.search(r"排名[^\d%]{0,6}(\d{1,3}(?:\.\d)?)\s*%", text) or \
-        re.search(r"前\s*(\d{1,3}(?:\.\d)?)\s*%", text)
-    if m:
-        p["gpa_rank_pct"] = float(m.group(1))
+    # 两项排名必须独立提供。综测排名不能推导学习成绩排名，反之亦然。
+    for match in re.finditer(
+        r"(?P<label>综合考评|综合测评|综测|综合|学习成绩|成绩|学业|绩点)?"
+        r"\s*(?:排名|名次|排)?\s*(?:在|是|为)?\s*前?\s*(\d+(?:\.\d+)?)\s*[%％]", text
+    ):
+        label = match["label"]
+        if not label and not re.search("排名|名次|前", match[0]):
+            continue
+        if re.search(r"(未|不|没有|没)(进入|达到|到|在)?\s*$", text[:match.start()]):
+            continue
+        key = ("comprehensive_rank_pct" if label and label.startswith("综")
+               else "gpa_rank_pct")
+        if 0.01 <= float(match[2]) <= 100:
+            p[key] = float(match[2])
 
     # 平均成绩：平均 82 分
     m = re.search(r"(?:平均|均分)[^\d]{0,4}(\d{2,3}(?:\.\d)?)\s*分", text)
-    if m:
+    if m and 0 <= float(m[1]) <= 100:
         p["avg_score"] = float(m.group(1))
 
     # 绩点：绩点 2.8 / GPA 2.8
-    m = re.search(r"(?:绩点|GPA|gpa)[^\d]{0,4}(\d(?:\.\d{1,2})?)", text)
+    m = re.search(r"(?:绩点|GPA|gpa)\s*(?:是|为|[:：])?\s*(\d(?:\.\d{1,2})?)(?![\d.%％])", text)
     if m:
         p["gpa"] = float(m.group(1))
 
-    # 违纪：没违纪 / 有违纪
-    if "违纪" in text:
-        i = text.index("违纪")
-        p["discipline"] = "有" if not _negated(text, i) else "无"
-
-    # 困难认定：认定过了 / 没认定
-    if "认定" in text:
-        i = text.index("认定")
-        if "困难" in text:
-            p["poverty_certified"] = not _negated(text, i)
-
-    # 不及格：没有不及格 / 挂了 2 门
-    if "不及格" in text or "挂科" in text or "挂了" in text:
-        m = re.search(r"(?:挂了|有)\s*(\d+)\s*门", text)
-        if m:
-            p["failed_courses"] = int(m.group(1))
-        else:
-            i = text.index("不及格") if "不及格" in text else text.index("挂")
-            p["failed_courses"] = 0 if _negated(text, i) else 1
-
-    # 学分 / 答辩 / 名额
-    if "学分" in text:
-        p["credits_ok"] = ("修满" in text) and not _negated(text, text.index("修满"))
-    if "答辩" in text:
-        p["defense_ok"] = ("通过" in text or "过了" in text) and not _negated(text, text.index("答辩"))
-    if "名额" in text:
-        p["transfer_quota"] = not _negated(text, text.index("名额"))
-
-    return {k: v for k, v in p.items() if v is not None}
+    # 未陈述的事实保留为空，避免把“是否通过认定”等疑问判为肯定。
+    for part in re.split(r"[，,。！；;、\n]", text):
+        if re.search(r"(?:无|没有|没|未曾|从未)(?:任何)?违纪", part):
+            p["discipline"] = "无"
+        elif re.search(r"有违纪|违纪过", part):
+            p["discipline"] = "有"
+        m = re.search(r"(\d+)\s*门(?:挂科|不及格)|(?:挂科|挂了?|不及格)\s*(\d+)\s*门", part)
+        if m and len(m[1] or m[2]) <= 3 and int(m[1] or m[2]) <= 200:
+            p["failed_courses"] = int(m[1] or m[2])
+        elif re.search(r"(?:无|没有|没|未)(?:挂科|不及格)", part):
+            p["failed_courses"] = 0
+        for field, topic, yes, no in (
+            ("poverty_certified", r"困难认定", r"通过|已认定|认定过了|认定成功", r"未|没|不通过|未通过"),
+            ("credits_ok", r"学分", r"修满|已满", r"未修满|没修满|未满|不够"),
+            ("defense_ok", r"答辩", r"通过|过了", r"未通过|没通过|未过|没过|不通过|未进行"),
+            ("transfer_exam", r"转入学院考核", r"通过|过了", r"未通过|没通过|未过|没过|不通过"),
+            ("transfer_quota", r"名额", r"有(接收)?名额|名额充足", r"没有|无名额|没名额|名额已满"),
+        ):
+            if not re.search(topic, part) or re.search("是否|有没有|能否|吗", part):
+                continue
+            if re.search(no, part):
+                p[field] = False
+            elif re.search(yes, part):
+                p[field] = True
+    return p
 
 
-def guess_keyword(question: str) -> str:
-    """判断用户问的是哪一类政策（用来缩小判定范围，避免把不相关的政策也念一遍）。"""
-    if any(w in question for w in ["奖学金", "励志"]):
-        return "奖学金"
-    if "助学金" in question:
-        return "助学金"
+def policy_scope(question):
+    """优先按提问中点名的政策筛选，允许同时比较多个项目。"""
+    scope = set()
+    if "国家奖学金" in question or "国奖" in question:
+        scope.add("P1")
+    if "励志" in question:
+        scope.add("P2")
+    if "奖学金" in question and not scope:
+        scope.update(("P1", "P2"))
+    if not scope and any(t in question for t in ("能申请哪些","能申请什么","能报哪")) and not any(t in question for t in ("毕业","转专业","贷款","助学","奖助")):
+        scope.update(("P1", "P2", "P3", "P4"))
+    if "奖助" in question:
+        scope.update(("P1", "P2", "P3"))
+    elif "助学金" in question:
+        scope.add("P3")
     if "贷款" in question:
-        return "贷款"
+        scope.add("P4")
     if "转专业" in question:
-        return "转专业"
+        scope.add("P5")
     if "毕业" in question:
-        return "毕业"
-    return ""
+        scope.add("P6")
+    if not scope and any(w in question for w in ("资助", "补助", "助学", "困难", "贫困")):
+        scope.update(("P1", "P2", "P3", "P4"))
+    return scope or None
 
 
-# 资助类主题词：问到这些时只评估「资助」类政策，不把转专业/毕业审核也算进"待确认"——
-# 画像里本来就只描述了家庭经济与成绩，拿它去判学籍异动只会凭空多出无关的追问项。
-_AID_WORDS = ["资助", "奖助", "补助", "助学", "困难", "贫困", "能报哪", "能申请哪些",
-              "能拿", "补助金", "勤工助学", "能申请什么"]
-
-
-def guess_category(question: str) -> str:
-    """
-    判断该限定到哪个政策类别。返回 "资助" / "办事" / ""（不限）。
-
-    为什么需要它：evaluate_all 在不限类别时会把全部 6 条政策都判一遍，
-    于是"我能申请哪些资助"会连带把"转专业资格""毕业资格审核"列进待确认清单，
-    用户看到一堆与自己无关的追问。限定类别后，追问就只围绕用户真正在问的事。
-    """
-    if any(w in question for w in _AID_WORDS):
-        return "资助"
-    if any(w in question for w in ["转专业", "毕业", "学籍", "休学", "复学"]):
-        return "办事"
-    return ""
-
-
-# ----------------------------------------------------------------------
-# 二、决策子智能体的处理入口
-# ----------------------------------------------------------------------
-def decide(question: str, profile: dict = None) -> dict:
+def decide(question: str, profile: dict = None, keyword: str = "") -> dict:
     """
     参数：
       question —— 用户的问题（用来抽取画像 + 判断问的是哪类政策）
@@ -187,9 +171,12 @@ def decide(question: str, profile: dict = None) -> dict:
     for k, v in extract_profile(question).items():
         prof.setdefault(k, v)
 
-    kw = guess_keyword(question)
-    cat = "" if kw else guess_category(question)
-    result = evaluate_all(prof, keyword=kw, category=cat)
+    if keyword == "全部项目":
+        scope = None
+        keyword = ""
+    else:
+        scope = policy_scope(keyword or question)
+    result = evaluate_all(prof, keyword=keyword if not scope else "", policy_ids=scope)
     answer = render_advice(result, prof)
 
     # 收集出处（每条结论都要有出处，评估器会检查这一项）
@@ -207,6 +194,7 @@ def decide(question: str, profile: dict = None) -> dict:
         "need_info": [it["policy"]["name"] for it in result["need_info"]],
         "conflicts": result["conflicts"],
         "timeline": result["timeline"],
+        "materials": result["materials"],
         "sources": sources,
         "details": decision_details(result),
     }

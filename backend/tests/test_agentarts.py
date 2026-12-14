@@ -70,6 +70,15 @@ class AgentArtsTest(unittest.TestCase):
         return service.api_chat({"question": question, "conversation_id": conversation, "no_ticket": True},
                                 {"user_id": user, "role": "学生"})
 
+    def test_aid_amounts_use_rules_with_sources(self):
+        for question, amount in [("国家助学金分几档？", "3700"), ("生源地助学贷款最高能贷多少钱？", "20000")]:
+            result = self.ask(question)
+            self.assertEqual(result["provider"], "policy")
+            self.assertIn(amount, result["answer"])
+            self.assertIn("财教", result["sources"][0]["section"])
+            self.assertFalse(result.get("workflow"))
+        self.http.assert_not_called()
+
     def test_cloud_route_and_sources(self):
         result = self.ask()
         self.assertEqual(result["provider"], "agentarts")
@@ -80,6 +89,20 @@ class AgentArtsTest(unittest.TestCase):
         self.assertEqual(result["context"], "")
         self.assertFalse(result["degraded"])
         self.assertEqual(json.loads(self.http.call_args.args[0].data), {"inputs": {"query": "在读证明多久能开出来？"}})
+
+    def test_runtime_to_readonly_tool(self):
+        result = self.ask()
+        self.assertIn("mcp:plan_service", result["tools"])
+        self.assertEqual(result["mcp"]["plan"]["service"], "在读证明")
+        self.assertEqual(result["sources"], [])
+
+    def test_mcp_downtime_preserves_cloud_reply(self):
+        from mcp_client import ToolUnavailable
+        with patch("workflow.call_mcp", side_effect=ToolUnavailable):
+            result = self.ask()
+        self.assertEqual(result["answer"], "一个工作日。")
+        self.assertEqual(result["mcp"]["status"], "unavailable")
+        self.assertNotIn("mcp:plan_service", result["tools"])
 
     def test_isolated_sessions_and_followups(self):
         self.ask()

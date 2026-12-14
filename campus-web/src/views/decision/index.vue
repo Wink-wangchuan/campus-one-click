@@ -1,113 +1,89 @@
 <template>
-  <div class="page">
+  <div class="page decision">
     <div class="page-head">
-      <div>
-        <h2>资格判定</h2>
-        <p>把成绩与家庭情况填进来，逐条比对政策规则：能申请什么、不符合什么、还缺什么材料。</p>
-      </div>
-      <span class="chip plain">规则比对，不走大模型 · 结论可复现</span>
+      <h1>资格判定</h1>
+      <span>校内规则预审 · 以学校当年通知为准</span>
     </div>
 
-    <div class="grid">
-      <section class="card">
-        <h3>我的情况</h3>
-        <el-form :model="form" label-position="top" class="form">
-          <div class="two">
-            <el-form-item label="年级">
-              <el-select v-model="form.grade" placeholder="请选择" style="width: 100%">
-                <el-option :value="1" label="大一" />
-                <el-option :value="2" label="大二" />
-                <el-option :value="3" label="大三" />
-                <el-option :value="4" label="大四" />
-              </el-select>
-            </el-form-item>
-            <el-form-item label="学年平均成绩">
-              <el-input-number v-model="form.avg_score" :min="0" :max="100" :step="1" style="width: 100%" />
-            </el-form-item>
+    <div class="columns">
+      <section class="sheet">
+        <header>
+          <h2>我的情况</h2>
+          <div>
+            <el-button link type="primary" @click="example">填入示例</el-button>
+            <el-button link @click="clear">清空</el-button>
           </div>
-          <div class="two">
-            <el-form-item label="平均学分绩点">
-              <el-input-number v-model="form.gpa" :min="0" :max="5" :step="0.1" :precision="2" style="width: 100%" />
-            </el-form-item>
-            <el-form-item label="成绩排名（百分位）">
-              <el-input-number v-model="form.gpa_rank_pct" :min="0" :max="100" :step="1" style="width: 100%" />
-            </el-form-item>
-          </div>
-          <div class="two">
-            <el-form-item label="违纪记录">
-              <el-select v-model="form.discipline" style="width: 100%">
-                <el-option value="无" label="无" />
-                <el-option value="有" label="有" />
-              </el-select>
-            </el-form-item>
-            <el-form-item label="不及格课程门数">
-              <el-input-number v-model="form.failed_courses" :min="0" :max="30" :step="1" style="width: 100%" />
-            </el-form-item>
-          </div>
-          <div class="two">
-            <el-form-item label="已通过困难认定">
-              <el-switch v-model="form.poverty_certified" />
-            </el-form-item>
-            <el-form-item label="转入专业有名额">
-              <el-switch v-model="form.transfer_quota" />
-            </el-form-item>
-          </div>
-          <el-form-item label="也可以直接描述（选填）">
-            <el-input
-              v-model="question"
-              type="textarea"
-              :rows="2"
-              maxlength="300"
-              show-word-limit
-              placeholder="例如：我大二，排名前 18%，平均 82 分，困难认定过了，能申请哪些资助？"
-            />
+        </header>
+        <el-form label-position="top" @submit.prevent="run">
+          <el-form-item label="要核对的项目">
+            <el-select v-model="topic" aria-label="要核对的项目">
+              <el-option v-for="name in topics" :key="name" :label="name" :value="name" />
+            </el-select>
           </el-form-item>
-          <el-button type="primary" class="submit" :loading="loading" @click="run">
+          <el-form-item label="情况描述（选填）">
+            <el-input v-model="question" type="textarea" :rows="2" maxlength="300"
+              placeholder="例如，我大二，成绩前 8%，综测前 12%，能申请国家奖学金吗？" />
+          </el-form-item>
+          <p class="hint">不确定的条件可留空。表单与描述有出入时，以表单为准。</p>
+          <div class="fields">
+            <el-form-item v-for="field in visible" :key="field.key" :label="field.label"
+              :error="errors[field.key]" :class="{ missing: missing.has(field.key) }">
+              <el-select v-if="field.options" :ref="el => inputs[field.key] = el" clearable
+                v-model="form[field.key]" placeholder="未填写" :aria-label="field.label">
+                <el-option v-for="[value, label] in field.options" :key="String(value)" :value="value" :label="label" />
+              </el-select>
+              <el-input v-else :ref="el => inputs[field.key] = el" clearable
+                v-model="form[field.key]" inputmode="decimal" :aria-label="field.label"
+                :placeholder="field.min + ' – ' + field.max">
+                <template v-if="field.unit === '前 %'" #prefix>前</template>
+                <template v-if="field.unit" #suffix>{{ field.unit === '前 %' ? '%' : field.unit }}</template>
+              </el-input>
+            </el-form-item>
+          </div>
+          <el-button class="submit" native-type="submit" type="primary" size="large" :loading="loading">
             开始判定
           </el-button>
         </el-form>
       </section>
 
-      <section class="card result">
-        <h3>判定结果</h3>
-        <div v-if="!result" class="empty">
-          左侧填好情况后点「开始判定」，结果会按「可申请 / 不符合 / 需补充」分组，并附政策出处。
+      <section ref="output" class="sheet result" aria-live="polite" :aria-busy="loading">
+        <header><h2>判定结果</h2><span v-if="result">已核对 {{ items.length }} 项</span></header>
+        <div v-if="!result" class="intro">
+          <el-icon><DocumentChecked /></el-icon>
+          <h3>{{ loading ? '正在逐条核对条件' : '从一项政策开始' }}</h3>
+          <p>选择项目后，填写已知条件或直接描述情况。成绩排名和综测排名需要分别提供。</p>
+          <p>结果会标出符合的条件、还差什么，以及办理材料和依据。</p>
         </div>
         <template v-else>
-          <div class="block ok">
-            <div class="block-head">可申请 <span>{{ result.eligible?.length || 0 }}</span></div>
-            <ul>
-              <li v-for="(n, i) in result.eligible" :key="'e' + i">{{ n }}</li>
-              <li v-if="!result.eligible?.length" class="none">暂无符合条件的项目</li>
-            </ul>
-          </div>
-          <div class="block no">
-            <div class="block-head">不符合 <span>{{ result.blocked?.length || 0 }}</span></div>
-            <ul>
-              <li v-for="(n, i) in result.blocked" :key="'b' + i">{{ n }}</li>
-              <li v-if="!result.blocked?.length" class="none">无</li>
-            </ul>
-          </div>
-          <div class="block need">
-            <div class="block-head">需补充 <span>{{ result.need_info?.length || 0 }}</span></div>
-            <ul>
-              <li v-for="(n, i) in result.need_info" :key="'n' + i">{{ n }}</li>
-              <li v-if="!result.need_info?.length" class="none">无</li>
-            </ul>
-          </div>
-          <div v-if="result.conflicts && result.conflicts.length" class="block warn">
-            <div class="block-head">冲突提示</div>
-            <ul>
-              <li v-for="(c, i) in result.conflicts" :key="'c' + i">
-                {{ typeof c === 'string' ? c : c.message || JSON.stringify(c) }}
-              </li>
-            </ul>
-          </div>
-          <div v-if="result.answer" class="answer">{{ result.answer }}</div>
-          <div v-if="result.sources && result.sources.length" class="sources">
-            依据：<span v-for="(s, i) in result.sources" :key="'s' + i">{{ s }}<em v-if="i < result.sources.length - 1">、</em></span>
-          </div>
-          <p class="trace">判定编号 {{ result.decision_id }} · 画像已掩码留痕，问题原文不落库</p>
+          <aside v-for="c in result.conflicts" :key="c.a + c.b">
+            <b>同一学年请留意</b>
+            <p>{{ c.message }}</p><small>{{ c.source }}</small>
+          </aside>
+          <p v-if="!items.length">暂未匹配到规则，请检查项目或咨询学校。</p>
+          <article v-for="item in items" :key="item.name">
+            <header>
+              <h3>{{ item.name }}</h3>
+              <el-tag :type="item.type" round>{{ item.label }}</el-tag>
+            </header>
+            <strong v-if="item.amount && item.amount !== '—'">{{ item.amount }}</strong>
+            <p v-for="line in item.unmet" :key="line" class="gap">{{ line }}</p>
+            <div v-if="item.missing_fields.length" class="fill">
+              请补充
+              <button v-for="key in item.missing_fields" :key="key" @click="inputs[key]?.focus()">
+                {{ labels[key] || key }} ↗
+              </button>
+            </div>
+            <details v-if="item.met.length" :open="items.length === 1">
+              <summary>已符合 {{ item.met.length }} 条条件</summary>
+              <p v-for="line in item.met" :key="line">✓ {{ line }}</p>
+            </details>
+            <div v-if="item.status === 'eligible'" class="ready">
+              <b>办理材料</b>
+              <p>{{ item.materials.join('、') }}</p>
+              <p>{{ item.deadline }}</p>
+            </div>
+            <small>依据 · {{ item.source }}</small>
+          </article>
         </template>
       </section>
     </div>
@@ -115,35 +91,97 @@
 </template>
 
 <script setup>
-import { reactive, ref } from 'vue'
+import { computed, nextTick, reactive, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { aiDecision } from '@/api'
 
+const topics = ['按描述匹配', '奖学金', '国家奖学金', '国家励志奖学金', '国家助学金', '助学贷款', '资助', '转专业', '毕业', '全部项目']
+const route = useRoute()
+const topic = ref(topics.includes(route.query.topic) ? route.query.topic : topics[0])
+const yesNo = [[true, '是'], [false, '否']]
+const fields = [
+  ['grade', '年级', '12', [[1, '大一'], [2, '大二'], [3, '大三'], [4, '大四']]],
+  ['avg_score', '学年平均成绩', '2', null, 0, 100, '分'],
+  ['gpa_rank_pct', '学习成绩排名', '1', null, 0.01, 100, '前 %'],
+  ['comprehensive_rank_pct', '综合考评排名', '1', null, 0.01, 100, '前 %'],
+  ['gpa', '平均学分绩点', '5', null, 0, 10],
+  ['transfer_exam', '已通过转入学院考核', '5', yesNo],
+  ['transfer_quota', '转入专业有名额', '5', yesNo],
+  ['credits_ok', '已修满规定学分', '6', yesNo],
+  ['defense_ok', '已通过毕业答辩', '6', yesNo],
+  ['failed_courses', '未通过课程数', '1256', null, 0, 200, '门'],
+  ['discipline', '违纪记录', '12356', [['无', '无'], ['有', '有']]],
+  ['poverty_certified', '已通过困难认定', '234', yesNo]
+].map(([key, label, ids, options, min, max, unit]) => ({ key, label, ids, options, min, max, unit }))
+const labels = Object.fromEntries(fields.map(f => [f.key, f.label]))
+const scope = { 奖学金: '12', 国家奖学金: '1', 国家励志奖学金: '2', 国家助学金: '3', 助学贷款: '4', 资助: '1234', 转专业: '5', 毕业: '6' }
+const visible = computed(() => fields.filter(f => !scope[topic.value] ||
+  [...scope[topic.value]].some(id => f.ids.includes(id))))
+const groups = [['eligible', '初步符合', 'success'], ['need_info', '需补充', 'warning'], ['blocked', '未达条件', 'danger']]
+const items = computed(() => groups.flatMap(([status, label, type]) =>
+  (result.value?.details?.[status] || []).map(item => ({ ...item, status, label, type }))))
+const missing = computed(() => new Set(items.value.flatMap(item => item.missing_fields)))
 const loading = ref(false)
 const result = ref(null)
 const question = ref('')
+const form = reactive({})
+const inputs = {}
+const output = ref()
+const errors = ref({})
+let revision = 0
+watch([topic, question, form], () => {
+  revision++
+  errors.value = {}
+  result.value = null
+}, { flush: 'sync' })
 
-const form = reactive({
-  grade: 2,
-  avg_score: 82,
-  gpa: 2.8,
-  gpa_rank_pct: 18,
-  discipline: '无',
-  failed_courses: 0,
-  poverty_certified: true,
-  transfer_quota: true
-})
+function clear() {
+  question.value = ''
+  fields.forEach(f => { form[f.key] = undefined })
+  result.value = null
+  errors.value = {}
+}
+
+function example() {
+  clear()
+  topic.value = '奖学金'
+  Object.assign(form, { grade: 2, avg_score: '86', gpa_rank_pct: '8', comprehensive_rank_pct: '9',
+    discipline: '无', failed_courses: '0', poverty_certified: true })
+}
 
 async function run() {
+  if (loading.value) return
+  const profile = {}
+  const invalid = {}
+  for (const f of visible.value) {
+    const value = form[f.key]
+    if (value == null || String(value).trim() === '') continue
+    if (!f.options && (!/^\d+(\.\d+)?$/.test(String(value).trim()) || +value < f.min || +value > f.max ||
+        (f.key === 'failed_courses' && !Number.isInteger(+value)))) {
+      invalid[f.key] = '请填 ' + f.min + ' 至 ' + f.max + (f.key === 'failed_courses' ? ' 的整数' : '')
+    }
+    profile[f.key] = f.options ? value : Number(value)
+  }
+  errors.value = invalid
+  const first = Object.keys(invalid)[0]
+  if (first) return inputs[first]?.focus()
+  const keyword = scope[topic.value] ? topic.value : ''
+  const text = question.value.trim()
+  if (!keyword && !text && !Object.keys(profile).length && topic.value === topics[0]) {
+    return ElMessage.info('请选择项目，或填写你的情况')
+  }
+  const version = revision
   loading.value = true
   try {
-    const profile = {}
-    Object.keys(form).forEach((k) => {
-      const v = form[k]
-      if (v !== null && v !== undefined && v !== '') profile[k] = v
-    })
-    const res = await aiDecision({ profile, question: question.value.trim() })
+    const res = await aiDecision({ profile, question: text || keyword || '全部项目',
+      keyword: topic.value === '全部项目' ? '全部项目' : keyword })
+    if (revision !== version) return
     result.value = res
+    await nextTick()
+    if (output.value?.getBoundingClientRect().top > window.innerHeight * 0.65) {
+      output.value.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }
   } catch (err) {
     ElMessage.error(err.userMessage || '判定失败，请检查填写内容')
   } finally {
@@ -153,30 +191,31 @@ async function run() {
 </script>
 
 <style scoped>
-.page { padding: 4px 2px 24px; }
-.page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
-.page-head h2 { margin: 0 0 6px; font-size: 22px; }
-.page-head p { margin: 0; color: #64748b; font-size: 14px; }
-.chip { padding: 6px 12px; border-radius: 999px; background: #eff6ff; color: #1d4ed8; font-size: 13px; white-space: nowrap; }
-.grid { display: grid; grid-template-columns: minmax(0, 420px) minmax(0, 1fr); gap: 18px; align-items: start; }
-.card { background: #fff; border: 1px solid #e8eef7; border-radius: 16px; padding: 20px 22px; box-shadow: 0 10px 30px rgba(15, 23, 42, .04); }
-.card h3 { margin: 0 0 14px; font-size: 16px; }
-.two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.form :deep(.el-form-item) { margin-bottom: 12px; }
-.submit { width: 100%; height: 42px; }
-.empty { color: #94a3b8; font-size: 13.5px; line-height: 1.8; padding: 26px 4px; }
-.block { border-radius: 12px; padding: 12px 14px; margin-bottom: 10px; border: 1px solid #eef2f9; background: #fafcff; }
-.block-head { font-size: 13.5px; font-weight: 600; color: #334155; margin-bottom: 6px; }
-.block-head span { display: inline-block; min-width: 20px; padding: 1px 7px; margin-left: 4px; border-radius: 999px; background: #eef2f7; color: #475569; font-weight: 500; font-size: 12px; }
-.block ul { margin: 0; padding-left: 18px; color: #475569; font-size: 13px; line-height: 1.9; }
-.block li.none { list-style: none; margin-left: -18px; color: #9aa7b8; }
-.block.ok { background: #f2fbf5; border-color: #d7f0e0; }
-.block.no { background: #fdf5f5; border-color: #f6dede; }
-.block.need { background: #fffbf1; border-color: #f7e9c8; }
-.block.warn { background: #fff7ed; border-color: #fed7aa; }
-.answer { margin-top: 8px; padding: 12px 14px; border-radius: 12px; background: #f6f9ff; color: #334155; font-size: 13px; line-height: 1.9; white-space: pre-wrap; }
-.sources { margin-top: 10px; font-size: 12.5px; color: #64748b; }
-.sources em { font-style: normal; }
-.trace { margin: 10px 0 0; font-size: 12px; color: #9aa7b8; }
-@media (max-width: 1100px) { .grid { grid-template-columns: 1fr; } }
+.decision { padding-bottom: 24px; }
+.columns { display: grid; grid-template-columns: minmax(360px, .95fr) minmax(0, 1.05fr); gap: 18px; align-items: start; }
+.sheet { background: var(--surface, white); border: 1px solid var(--line); border-radius: 18px; box-shadow: var(--shadow-1); padding: 22px; min-width: 0; }
+header { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+.sheet > header { margin-bottom: 20px; }
+h2, h3 { margin: 0; font-size: 17px; }
+h3 { font-size: 16px; }
+.page-head span, header span, .hint, small, .intro p { color: #61728e; font-size: 13px; }
+.fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 16px; }
+.hint { margin: -4px 0 16px; line-height: 1.6; }
+.submit { width: 100%; margin-top: 5px; }
+.missing :deep(.el-form-item__label) { color: #a65c08; }
+.result { scroll-margin-top: 82px; overflow-wrap: anywhere; font-size: 14px; line-height: 1.7; }
+.intro { max-width: 320px; padding: 44px 8px; margin: auto; text-align: center; }
+.intro .el-icon { font-size: 26px; color: #2863de; background: #edf4ff; border-radius: 16px; padding: 16px; box-sizing: content-box; margin-bottom: 12px; }
+p { margin: 6px 0; }
+article { border-top: 1px solid var(--line); padding: 18px 0; }
+article:last-child { padding-bottom: 0; }
+article strong { display: block; color: #2058be; margin: 5px 0; }
+aside, .ready { border-radius: 12px; padding: 12px 14px; background: #fff6e4; color: #8c5206; margin-bottom: 16px; }
+.ready { background: #f3f8ff; color: #304f78; margin: 12px 0; }
+.gap { color: #b7383a; }
+summary, .fill button { cursor: pointer; color: #215cc4; }
+.fill, details { margin: 10px 0; }
+.fill button { background: #edf4ff; border: 0; font: inherit; margin: 3px; padding: 3px 8px; border-radius: 8px; }
+@media (max-width: 1080px) { .columns { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 560px) { .sheet { padding: 16px; } .fields { column-gap: 10px; } .page-head { flex-wrap: wrap; } }
 </style>

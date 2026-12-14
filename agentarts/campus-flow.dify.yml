@@ -764,31 +764,26 @@ workflow:
 
             POLICIES = [
                 {"id": "P1", "name": "国家奖学金", "amount": "本专科生每人每年 10000 元",
-                 "need": [("grade", ">=", 2), ("gpa_rank_pct", "<=", 10), ("discipline", "==", "无")],
-                 "materials": ["申请表", "成绩单", "获奖证明"],
-                 "deadline": "每年 9 月 10 日前提交至学院学生工作办公室",
-                 "source": "《奖助学金与困难认定指南》二、国家奖学金（本专科生奖励标准依据财教〔2024〕181号）", "ex": ["P2"]},
+                 "need": [('grade', '>=', 2), ('gpa_rank_pct', '<=', 10), ('comprehensive_rank_pct', '<=', 10), ('failed_courses', '==', 0), ('discipline', '==', '无')],
+                 "materials": ['国家奖学金申请表', '加盖公章的学年成绩单', '排名证明', '获奖证书复印件', '个人事迹材料'], "deadline": "一般在每年 9 月集中申请，具体时间以当年通知为准",
+                 "source": "《奖助学金与困难认定指南》二、国家奖学金（本专科生奖励标准依据财教〔2024〕181号）", "ex": ['P2']},
                 {"id": "P2", "name": "国家励志奖学金", "amount": "本专科生每人每年 6000 元",
-                 "need": [("grade", ">=", 2), ("avg_score", ">=", 80),
-                          ("failed_courses", "==", 0), ("poverty_certified", "==", True)],
-                 "materials": ["申请表", "成绩单", "家庭经济困难认定证明"],
-                 "deadline": "每年 9 月，与国家奖学金同步评审",
-                 "source": "《奖助学金与困难认定指南》三、国家励志奖学金（本专科生奖励标准依据财教〔2024〕181号）", "ex": ["P1"]},
-                {"id": "P3", "name": "国家助学金", "amount": "一等 4500 / 二等 3300 / 三等 2000 元/年",
-                 "need": [("poverty_certified", "==", True), ("discipline", "==", "无")],
-                 "materials": ["申请表", "家庭经济困难认定证明"],
-                 "deadline": "每年 9 月申请，10 月公示",
-                 "source": "《学生工作处奖助与事务指南》三、国家助学金", "ex": []},
-                {"id": "P4", "name": "生源地信用助学贷款", "amount": "每年最高 16000 元",
-                 "need": [("poverty_certified", "==", True)],
-                 "materials": ["录取通知书", "身份证", "户口簿", "共同借款人"],
-                 "deadline": "每年暑期在户籍所在地县级学生资助管理中心办理",
-                 "source": "《学生工作处奖助与事务指南》四、生源地助学贷款", "ex": []},
+                 "need": [('grade', '>=', 2), ('discipline', '==', '无'), ('avg_score', '>=', 80), ('failed_courses', '==', 0), ('poverty_certified', '==', True)],
+                 "materials": ['国家励志奖学金申请表', '学年成绩单', '困难认定结果', '个人事迹材料'], "deadline": "每年 9 月，与国家奖学金同步评审",
+                 "source": "《奖助学金与困难认定指南》三、国家励志奖学金（本专科生奖励标准依据财教〔2024〕181号）", "ex": ['P1']},
+                {"id": "P3", "name": "国家助学金", "amount": "本专科生（含预科生，不含退役士兵学生）每人每年平均 3700 元，由高校在 2500—5000 元范围内确定，可分 2—3 档",
+                 "need": [('poverty_certified', '==', True), ('discipline', '==', '无')],
+                 "materials": ['申请表', '家庭经济困难认定证明'], "deadline": "一般在每年 9 月集中申请，具体时间以当年通知为准",
+                 "source": "《奖助学金与困难认定指南》四、国家助学金（财教〔2024〕181号）", "ex": []},
+                {"id": "P4", "name": "生源地信用助学贷款", "amount": "全日制普通本专科生每人每年最高 20000 元",
+                 "need": [('poverty_certified', '==', True)],
+                 "materials": ['录取通知书', '身份证', '户口簿', '共同借款人（首次办理需一同前往）'], "deadline": "每年暑期在户籍所在地县级学生资助管理中心办理",
+                 "source": "《奖助学金与困难认定指南》八、生源地信用助学贷款（财教〔2024〕188号）", "ex": []},
             ]
 
             OPS = {">=": lambda a, b: a >= b, "<=": lambda a, b: a <= b, "==": lambda a, b: a == b}
             CN = {"一": 1, "二": 2, "三": 3, "四": 4}
-            LABEL = {"grade": "年级", "gpa_rank_pct": "成绩排名", "avg_score": "学年平均成绩",
+            LABEL = {"comprehensive_rank_pct": "综合考评排名", "grade": "年级", "gpa_rank_pct": "成绩排名", "avg_score": "学年平均成绩",
                      "discipline": "违纪记录", "poverty_certified": "家庭经济困难认定",
                      "failed_courses": "不及格课程门数"}
 
@@ -807,22 +802,25 @@ workflow:
                 m = re.search(r"大([一二三四])", text)
                 if m:
                     p["grade"] = CN[m.group(1)]
-                m = re.search(r"排名\s*(\d+(?:\.\d+)?)\s*%", text)
-                if m:
-                    p["gpa_rank_pct"] = float(m.group(1))
+                for m in re.finditer(r"(综测|综合考评|综合测评|成绩|学习成绩|绩点)?\s*(?:排名|排|前)\s*前?(\d+(?:\.\d+)?)\s*[%％]", text):
+                    if 0.01 <= float(m[2]) <= 100:
+                        key = "comprehensive_rank_pct" if (m[1] or "").startswith("综") else "gpa_rank_pct"
+                        p[key] = float(m[2])
                 m = re.search(r"(?:平均|均分|绩点分?)\s*(\d+(?:\.\d+)?)\s*分?", text)
                 if m:
                     p["avg_score"] = float(m.group(1))
                 m = re.search(r"(\d+)\s*门.{0,4}不及格", text)
                 if m:
                     p["failed_courses"] = int(m.group(1))
-                elif "无不及格" in text or "没有不及格" in text:
+                elif "无不及格" in text or "没有不及格" in text or "无挂科" in text:
                     p["failed_courses"] = 0
-                if "困难认定" in text or "建档立卡" in text or "低保" in text:
+                if re.search(r"未通过困难认定|困难认定(未通过|没过)", text):
+                    p["poverty_certified"] = False
+                elif re.search(r"已通过困难认定|困难认定(过了|已通过)", text):
                     p["poverty_certified"] = True
                 if "无违纪" in text or "没有违纪" in text:
                     p["discipline"] = "无"
-                elif "违纪" in text:
+                elif "有违纪" in text or "违纪过" in text:
                     p["discipline"] = "有"
                 return p
 

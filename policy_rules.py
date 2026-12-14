@@ -104,7 +104,7 @@ def _fmt(v) -> str:
 # ----------------------------------------------------------------------
 # 三、批量判定：一次算清"能报哪些、差什么、什么时候交、有没有冲突"
 # ----------------------------------------------------------------------
-def evaluate_all(profile: dict, keyword: str = "", category: str = "") -> dict:
+def evaluate_all(profile: dict, keyword: str = "", category: str = "", policy_ids=None) -> dict:
     """
     对画像做一次完整评估。参数：
       profile —— 个人情况字典
@@ -123,6 +123,8 @@ def evaluate_all(profile: dict, keyword: str = "", category: str = "") -> dict:
     """
     data = load_policies()
     policies = data["policies"]
+    if policy_ids is not None:
+        policies = [p for p in policies if p["id"] in policy_ids]
     if category:
         policies = [p for p in policies if p.get("category", "") == category]
     if keyword:
@@ -164,7 +166,8 @@ def evaluate_all(profile: dict, keyword: str = "", category: str = "") -> dict:
                 seen.add(pair)
                 conflicts.append({
                     "a": it["policy"]["name"], "b": names[ex],
-                    "source": it["policy"]["source"],
+                    "message": f"{it['policy']['name']}与{names[ex]}同一学年不可同时获得，请向学工部门确认申报选择。",
+                    "source": "《奖助学金与困难认定指南》一、奖助体系总览" if pair == {"国家奖学金", "国家励志奖学金"} else it["policy"]["source"],
                 })
 
     return {"eligible": eligible, "blocked": blocked, "need_info": need_info,
@@ -187,6 +190,8 @@ def decision_details(result: dict) -> dict:
                 "met": item.get("met", []),
                 "unmet": item.get("unmet", []),
                 "missing": item.get("missing", []),
+                "missing_fields": [c["field"] for c in item["policy"]["conditions"]
+                                   if c["desc"] in item.get("missing", [])],
             }
             for item in result[status]
         ]
@@ -200,9 +205,11 @@ def render_advice(result: dict, profile: dict) -> str:
     注意：**每条结论后面都带官方出处**——这就是"决策可溯源"，评估器会专门检查这一项。
     """
     lines = []
+    if not any(result[k] for k in ("eligible", "blocked", "need_info")):
+        return "未找到对应规则，请选择已收录的项目或咨询学校。"
 
     if result["eligible"]:
-        lines.append(f"根据你提供的情况，你可以申请 {len(result['eligible'])} 项：\n")
+        lines.append(f"根据你提供的情况，初步符合 {len(result['eligible'])} 项：\n")
         for it in result["eligible"]:
             p = it["policy"]
             lines.append(f"【符合】{p['name']}（{p['amount']}）")

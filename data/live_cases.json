@@ -1,0 +1,82 @@
+[
+  {
+    "id": "JW1",
+    "question": "在读证明多久能开出来？",
+    "route": "jiaowuzhushou",
+    "service": "在读证明",
+    "fact": "[1一]个工作日",
+    "source": "jw-01|教务(?:处)?办事指南"
+  },
+  {
+    "id": "XG1",
+    "question": "本专科生国家奖学金一年多少钱？",
+    "route": "xuegongzhushou",
+    "service": "奖助学金申请",
+    "fact": "10000元|1万元|一万元",
+    "source": "xg-0[26]|奖助学金与(?:家庭经济)?困难认定指南|学工办事指南|学生工作处办事指南"
+  },
+  {
+    "id": "HQ1",
+    "question": "图书馆几点开门、几点关门？",
+    "route": "houqinzhushou",
+    "service": "",
+    "fact": "0?8[:：]00.*22[:：]00",
+    "source": "ts-04|图书馆服务指南"
+  },
+  {
+    "id": "JW2",
+    "question": "成绩单每学期免费几份？",
+    "route": "jiaowuzhushou",
+    "service": "成绩单打印",
+    "fact": "[两二2]份",
+    "source": "jw-01|教务(?:处)?办事指南"
+  },
+  {
+    "id": "XG2",
+    "question": "本专科生国家励志奖学金一年多少钱？",
+    "route": "xuegongzhushou",
+    "service": "奖助学金申请",
+    "fact": "6000元|六千元",
+    "source": "xg-0[26]|奖助学金与(?:家庭经济)?困难认定指南|学工办事指南|学生工作处办事指南"
+  },
+  {
+    "id": "HQ2",
+    "question": "校园卡丢了怎么挂失？",
+    "route": "houqinzhushou",
+    "service": "校园卡补办",
+    "fact": "挂失.*(终端|窗口|服务中心|服务大厅|线上)|终端.*挂失",
+    "source": "xk-05|校园卡服务指南"
+  },
+  {
+    "id": "XG3",
+    "question": "请对比本专科生国家奖学金和国家励志奖学金的金额并注明依据",
+    "route": "xuegongzhushou",
+    "service": "奖助学金申请",
+    "fact": "(?=.*国家奖学金.{0,35}(?:10000元|1万元|一万元))(?=.*励志奖学金.{0,35}(?:6000元|六千元))(?=.*财教.{0,8}181号)",
+    "source": "xg-0[26]|奖助学金与(?:家庭经济)?困难认定指南|学工办事指南|学生工作处办事指南"
+  },
+  {
+    "id": "HQ3",
+    "question": "宿舍调换一般多久办完？",
+    "route": "houqinzhushou",
+    "service": "宿舍调换",
+    "fact": "[三3]个工作日",
+    "source": "hq-06|场地(?:预约)?与宿舍事务指南"
+  },
+  {
+    "id": "XG4",
+    "question": "请假三天以内由谁审批？",
+    "route": "xuegongzhushou",
+    "service": "请假销假",
+    "fact": "辅导员",
+    "source": "xg-02|学工办事指南|学生工作处办事指南"
+  },
+  {
+    "id": "HQ4",
+    "question": "场地预约要提前几天提交？",
+    "route": "houqinzhushou",
+    "service": "场地预约",
+    "fact": "[1一]天",
+    "source": "hq-06|场地(?:预约)?与宿舍事务指南"
+  }
+]

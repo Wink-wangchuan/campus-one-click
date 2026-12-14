@@ -224,6 +224,7 @@ class RouterAgent:
             "agent": tracer.agent,
             "provider": result.get("provider", "local"),
             "workflow": result.get("workflow", ""),
+            "mcp": result.get("mcp"),
             "degraded": result.get("degraded", False),
             "route_reason": why,
             "answer": result.get("answer", ""),

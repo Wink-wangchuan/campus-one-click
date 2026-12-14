@@ -40,14 +40,25 @@
               <summary>查阅依据 · {{ msg.refs.length }} 个小节</summary>
               <div v-for="source in msg.refs" :key="source">{{ source }}</div>
             </details>
+            <ServicePlan v-if="msg.plan && msg.service" :service="msg.service" :checks="msg.plan.checks"
+              :draft="msg.draft" @update:draft="value => { msg.draft = value; scrollIfLast(idx) }" />
+            <div v-if="msg.choices?.length" class="actions next">
+              请选择要办理的事项
+              <el-button v-for="choice in msg.choices" :key="choice.code" size="small"
+                @click="openApply(choice)">{{ choice.name }}</el-button>
+            </div>
             <div v-if="msg.role === 'bot'" class="actions next">
               <el-button v-if="msg.retry" size="small" :disabled="loading" @click="send(msg.retry)">重新提问</el-button>
-              <el-button v-if="msg.service" type="primary" plain size="small" @click="openApply(msg.service)">
+              <el-button v-if="msg.service" type="primary" plain size="small" @click="openApply(msg.service, msg.draft)">
                 办理{{ msg.service.name }}<el-icon><ArrowRight /></el-icon>
               </el-button>
               <router-link v-if="msg.link" :to="msg.link[0]">{{ msg.link[1] }} →</router-link>
             </div>
           </div>
+        </div>
+        <div v-if="loading && preview" class="preview">
+          <b>先看校内指南</b> · {{ preview.title }} · {{ preview.section }}
+          <p>{{ preview.text }}</p>
         </div>
         <div v-if="loading" class="msg bot pending">
           <span class="bot-avatar"><el-icon><ChatDotRound /></el-icon></span>
@@ -68,7 +79,7 @@
         </el-button>
       </div>
     </div>
-    <ApplyDialog v-if="user.isStudent" v-model="applyVisible" :service="current"
+    <ApplyDialog v-if="user.isStudent" v-model="applyVisible" :service="current" :initial="initial"
       @submitted="router.push('/applications')" />
   </div>
 </template>
@@ -76,13 +87,17 @@
 <script setup>
 import { nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { aiChat, health, listServices } from '@/api'
+import { aiChat, health, listServices, kbSearch } from '@/api'
 import { useUserStore } from '@/store/user'
 import ApplyDialog from '@/components/ApplyDialog.vue'
 
+import ServicePlan from './ServicePlan.vue'
+
+const initial = ref(null)
 const user = useUserStore()
 const router = useRouter()
 const messages = ref([])
+const preview = ref(null)
 const question = ref('')
 const loading = ref(false)
 const aiUp = ref(null)
@@ -107,7 +122,8 @@ function newId() {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('')
 }
 
-function openApply(service) {
+function openApply(service, draft = null) {
+  initial.value = draft
   current.value = service
   applyVisible.value = true
 }
@@ -118,8 +134,23 @@ function nextStep(res, q) {
   if (['ask_more', 'tool'].includes(res.branch)) return { link: ['/tickets', '查看工单'] }
   if (user.isStudent) {
     if (res.branch === 'guide_repair') return { link: ['/repair', '去拍照报修'] }
+    if (res.branch === 'aid_amount') return { link: [{ path: '/decision', query: { topic: '资助' } }, '核对资助资格'] }
     if (res.branch === 'decision') return { link: ['/decision', '填写信息核对资格'] }
     if (res.branch === 'knowledge') {
+      const plan = res.mcp?.status === 'ok' && res.mcp.tool === 'plan_service' && res.mcp.plan
+      if (plan) {
+        const service = catalog.find(s => s.name === plan.service)
+        if (plan.status === 'matched' && service) {
+          const link = ['奖学金', '资助'].includes(plan.policy)
+            ? [{ path: '/decision', query: { topic: plan.policy } }, '先核对资格'] : null
+          return { service, plan, link, draft: {} }
+        }
+        if (plan.status === 'clarify') {
+          const choices = catalog.filter(s => plan.choices.includes(s.name))
+          if (choices.length) return { choices }
+        }
+        return { link: ['/knowledge', '查看办事指南'] }
+      }
       const matches = catalog.filter(s => q.includes(s.name) ||
         s.keywords?.some(k => q.includes(k) && (k.length >= 3 || ['请假', '销假', '奖助'].includes(k))))
       if (matches.length === 1) return { service: matches[0] }
@@ -129,10 +160,10 @@ function nextStep(res, q) {
 }
 
 function formatAnswer(res, q) {
-  const origins = { agentarts: '华为云 AgentArts', model: '指南问答', extract: '本地指南摘录', local: '校内服务' }
+  const origins = { policy: '资助政策库', agentarts: '华为云 AgentArts', model: '指南问答', extract: '本地指南摘录', local: '校内服务' }
   const sources = res.provider === 'agentarts' ? [] : (res.sources || [])
   const refs = [...new Set(sources.map(s => [s.doc, s.section].filter(Boolean).join(' · ')))]
-  const text = res.answer_body || res.answer
+  const text = (res.answer_body || res.answer).replace(/\*\*([^*\n]+)\*\*/g, '$1')
   return {
     role: 'bot', text, refs, origin: origins[res.provider] || '校园问答',
     agent: res.agent === 'AgentArts' ? '' : res.agent,
@@ -180,6 +211,28 @@ function newChat() {
   inputRef.value?.focus()
 }
 
+// 只发送公开事项词，避免用户原话和个人信息进入检索 URL。
+const topics = ['在读证明', '成绩单', '场地预约', '宿舍调换', '图书馆', '校园卡', '请假',
+  '国家励志奖学金', '国家奖学金', '国家助学金', '助学贷款']
+async function previewGuide(q, request) {
+  const matches = topics.filter(word => q.includes(word))
+  if (matches.length !== 1) return
+  const topic = matches[0]
+  try {
+    const result = await kbSearch({ q: topic, k: 5 })
+    if (request !== active || request.signal.aborted) return
+    const chunk = result.chunks?.find(c => c.section.includes(topic) && c.text.includes(topic))
+    if (!chunk) return
+    const sentences = chunk.text.split(/(?<=。)/)
+    const focus = /多久|几点|提前|时间/.test(q) ? /工作日|提前|开放|营业/ :
+      /几份|免费|收费/.test(q) ? /免费|收费/ : /金额|每生每年|每人每年/
+    const sentence = sentences.find(s => focus.test(s)) || sentences.find(s => s.includes(topic))
+    if (!sentence) return
+    preview.value = { title: chunk.title, section: chunk.section, text: sentence.trim() }
+    scrollBottom()
+  } catch { /* 预览不可用时保留正常问答 */ }
+}
+
 async function send(preset) {
   const q = preset || question.value.trim()
   if (!q || loading.value) return
@@ -191,6 +244,10 @@ async function send(preset) {
   timer = setInterval(() => { elapsed.value = Math.floor((Date.now() - started) / 1000) }, 1000)
   const request = new AbortController()
   active = request
+  preview.value = null
+  const previewTimer = setTimeout(() => {
+    if (active === request) previewGuide(q, request)
+  }, 600)
   scrollBottom()
   try {
     const res = await aiChat({ question: q, conversation_id: conversationId }, request.signal)
@@ -206,6 +263,7 @@ async function send(preset) {
     messages.value.push({ role: 'bot', text: '暂时没有收到回答。你可以重试，或直接查阅办事指南。',
       retry: q, link: ['/knowledge', '查看办事指南'] })
   } finally {
+    clearTimeout(previewTimer)
     if (active === request) {
       clearInterval(timer)
       active = null
@@ -411,10 +469,22 @@ onMounted(() => {
   padding: 6px;
 }
 
+.next { flex-wrap: wrap; }
 .next:not(:empty) {
   margin-top: 10px;
 }
 
+.preview {
+  max-width: 86%;
+  padding: 11px 15px;
+  border-radius: 12px;
+  color: #37557d;
+  background: #f1f6ff;
+  font-size: 12px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.preview p { font-size: 13px; margin: 4px 0 0; }
 .pending {
   max-width: 100%;
 }

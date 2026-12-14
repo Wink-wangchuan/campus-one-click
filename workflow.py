@@ -32,6 +32,7 @@ from knowledge_base import get_kb
 from plugins import call_tool, TOOLS
 from config import HIT_THRESHOLD, LLM_MODE
 from vision_plugin import analyze_fault_image          # 图像理解（"能看"）
+from mcp_client import call_tool as call_mcp, ToolUnavailable
 from decision import decide as run_decision            # 政策规则推理（"能算"）
 
 
@@ -243,6 +244,24 @@ def node_confirm(state, tracer):
         tracer.spans[-1]["attrs"]["reason"] = "low_confidence"
 
 
+def _decision_summary(outcome):
+    """聊天展示简明结论，完整依据、材料和截止时间保留在 decision.details。"""
+    lines = []
+    for item in outcome["details"]["eligible"]:
+        amount = " · " + item["amount"] if item["amount"] not in ("", "—") else ""
+        lines.append(f"初步符合 · {item['name']}{amount}")
+    for item in outcome["details"]["blocked"]:
+        lines.append(f"暂不符合 · {item['name']}，{'、'.join(item['unmet'])}")
+    for item in outcome["details"]["need_info"]:
+        missing = "、".join(item["missing"])
+        lines.append(f"{item['name']}请确认是否满足以下条件 · {missing}")
+    lines.extend(c["message"] for c in outcome["conflicts"])
+    if not lines:
+        return outcome["answer"]
+    lines.append("请在资格判定页核对材料和时间，以学校审核为准。")
+    return "\n".join(lines)
+
+
 def node_decision(state, tracer):
     """
     决策节点（"能算"）：调用政策规则引擎做个性化判定。
@@ -252,9 +271,15 @@ def node_decision(state, tracer):
     （"我 82 分、排名 18%" → "我 ** 分、排名 **"），避免个人敏感信息落到日志里。
     """
     tracer.mask_question()
-    r = run_decision(state["question"], profile=state.get("profile"))
+    try:
+        r = call_mcp("evaluate_policy", {"question": state["question"], "profile": state.get("profile") or {}})
+        tracer.use_tool("mcp:evaluate_policy")
+        state["mcp"] = {"tool": "evaluate_policy", "status": "ok"}
+    except ToolUnavailable:
+        r = run_decision(state["question"], profile=state.get("profile"))
+        state["mcp"] = {"tool": "evaluate_policy", "status": "fallback"}
     state["decision"] = r
-    state["answer"] = r["answer"]
+    state["answer"] = _decision_summary(r)
     # 决策的"来源"是政策条文，转成和知识库引用一样的结构，前端可以共用一套展示
     state["sources"] = [{"doc": s, "section": "政策条文", "score": 1.0, "chunk_id": "policy"}
                         for s in r["sources"]]
@@ -322,6 +347,29 @@ def node_retrieve(state, tracer):
         tracer.spans[-1]["attrs"].update({"score": best["score"], "hit": best["hit"]})
 
 
+def _aid_amounts(question):
+    """从结构化规则取数，避免把平均标准、上限或其他学段混作实际到账金额。"""
+    if not any(w in question for w in ("多少钱", "多少元", "多少", "金额", "几档", "额度", "标准", "上限")):
+        return []
+    if any(w in question for w in ("研究生", "硕士", "博士", "退役", "利率", "利息", "还款", "几天", "名额")):
+        return []
+    if not any(w in question for w in ("国家助学金", "助学贷款", "生源地贷款")):
+        return []
+    from policy_rules import load_policies
+    from decision import policy_scope
+    ids = policy_scope(question) or set()
+    return [p for p in load_policies()["policies"] if p["id"] in ids and p["category"] == "资助"]
+
+
+def node_aid(state, tracer):
+    policies = state["aid_amounts"]
+    state.update(provider="policy", hit=True,
+                 answer="\n".join(p["name"] + " · " + p["amount"] for p in policies)
+                        + "。具体金额以当年学校通知或经办机构审核为准。",
+                 sources=[{"doc": p["name"], "section": p["source"]} for p in policies])
+    tracer.use_tool("policy_amounts")
+
+
 def node_judge(state, tracer):
     """
     判断节点：决定走哪条分支。这是工作流的"岔路口"。优先级从高到低：
@@ -344,6 +392,9 @@ def node_judge(state, tracer):
         state["branch"] = "ask_confirm" if v.get("need_confirm") else "vision_ok"
     elif state["intent"] in ("repair", "query_ticket"):
         state["branch"] = "tool"             # 动作意图优先
+    elif amounts := _aid_amounts(state["question"]):
+        state["branch"] = "aid_amount"
+        state["aid_amounts"] = amounts
     elif state["hit"] or LLM_MODE.lower() == "agentarts":
         # 平台有自己的检索与会话上下文，追问可能没有本地关键词。
         state["branch"] = "knowledge"
@@ -528,8 +579,20 @@ def node_message(state, tracer):
     if state["sources"]:
         state["answer_body"] = "\n".join(parts)
         cites = "\n".join(f"  [{i+1}] {s['doc']} · {s['section']}" for i, s in enumerate(state["sources"]))
-        parts.append("\n参考依据：\n" + cites)
+        parts.append(("\n出处\n" if state["branch"] == "decision" else "\n参考依据：\n") + cites)
     state["final_text"] = "\n".join(parts)
+
+
+def node_service_plan(state, tracer):
+    """云端回答完成后按实际工作流生成只读建议，不将本地建议混作云端引用。"""
+    try:
+        plan = call_mcp("plan_service", {"workflow": state["workflow"], "question": state["question"]})
+    except ToolUnavailable:
+        state["mcp"] = {"tool": "plan_service", "status": "unavailable"}
+        return
+    tracer.use_tool("mcp:plan_service")
+    state["mcp"] = {"tool": "plan_service", "status": "ok", "plan": plan}
+    tracer.spans[-1]["attrs"].update(match=plan["status"], service=plan.get("service", ""))
 
 
 def node_aggregate(state, tracer):
@@ -540,6 +603,7 @@ def node_aggregate(state, tracer):
         "branch": state.get("branch", ""),
         "provider": state.get("provider", "local"),
         "workflow": state.get("workflow", ""),
+        "mcp": state.get("mcp"),
         "cloud_agent": state.get("cloud_agent", ""),
         "degraded": state.get("degraded", False),
         "intent": state.get("intent", ""),
@@ -576,7 +640,11 @@ def build_workflow() -> Workflow:
              condition=lambda s: not s.get("safety", {}).get("blocked") and s["intent"] != "decision"),
         Node("自助方案节点", node_selfhelp, condition=lambda s: s["intent"] == "photo_repair"),
         Node("判断节点", node_judge),
+        Node("资助标准核对", node_aid, condition=lambda s: s["branch"] == "aid_amount"),
         Node("大模型节点", node_llm, condition=lambda s: s["branch"] == "knowledge"),
+        Node("MCP 办事引导", node_service_plan,
+             condition=lambda s: s.get("provider") == "agentarts" and s.get("workflow") in
+             ("jiaowuzhushou", "xuegongzhushou", "houqinzhushou")),
         Node("插件节点", node_tool, condition=lambda s: s["branch"] in ("tool", "vision_ok")),
         Node("决策节点", node_decision, condition=lambda s: s["branch"] == "decision"),
         Node("兜底节点", node_fallback, condition=lambda s: s["branch"] == "fallback"),

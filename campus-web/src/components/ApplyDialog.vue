@@ -20,6 +20,7 @@
         </div>
       </div>
 
+      <p v-if="initial && Object.keys(initial).length" class="draft-tip">已填入对话中确认的信息，请核对后再提交。可直接修改。</p>
       <el-form ref="formRef" :model="form" label-position="top" class="apply-form">
         <el-form-item
           v-for="field in service.fields || []"
@@ -124,7 +125,8 @@ import { aiUpload, createApplication } from '@/api'
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
-  service: { type: Object, default: null }
+  service: { type: Object, default: null },
+  initial: { type: Object, default: null }
 })
 const emit = defineEmits(['update:modelValue', 'submitted'])
 
@@ -135,7 +137,7 @@ const submitting = ref(false)
 const inputs = {}
 
 function reset() {
-  form.value = {}
+  form.value = { ...props.initial }
   uploads.value = {}
   submitting.value = false
   if (formRef.value) formRef.value.clearValidate()
@@ -225,6 +227,7 @@ async function submit() {
 </script>
 
 <style scoped>
+.draft-tip { background: #eef5ff; color: #285598; padding: 10px 12px; border-radius: 10px; font-size: 13px; }
 .apply-head {
   margin-bottom: 18px;
 }

@@ -90,9 +90,9 @@
 
   function renderFields(fields) {
     var groups = [
-      { title: '学业情况', keys: ['grade', 'gpa', 'gpa_rank_pct', 'avg_score', 'failed_courses', 'credits_ok'] },
+      { title: '学业情况', keys: ['grade', 'gpa', 'gpa_rank_pct', 'comprehensive_rank_pct', 'avg_score', 'failed_courses', 'credits_ok'] },
       { title: '奖助与纪律', keys: ['poverty_certified', 'discipline'] },
-      { title: '其他条件', keys: ['defense_ok', 'transfer_quota'] }
+      { title: '其他条件', keys: ['defense_ok', 'transfer_quota', 'transfer_exam'] }
     ];
     var byKey = {};
     fields.forEach(function (f) { byKey[f.key] = f; });

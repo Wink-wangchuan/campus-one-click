@@ -5,6 +5,7 @@ mcp_server.py —— 校园办事通 MCP 服务（stdio）
 把「能算 / 能办 / 能查」这三类确定性能力暴露成 MCP 工具，供 AgentArts 主控
 （或其他支持 MCP 的客户端）直接调用：
 
+  · plan_service          根据云端路由提供办理建议
   · search_knowledge      知识库检索（带文档名与分值，供回答带出处）
   · evaluate_policy       奖助/毕业/转专业资格判定（纯规则，结果可复现）
   · submit_repair_ticket  建报修工单（落库，返回工单号）
@@ -23,12 +24,21 @@ mcp_server.py —— 校园办事通 MCP 服务（stdio）
 import argparse
 import json
 import sys
-import traceback
+from campus_tools import evaluate_policy as tool_evaluate_policy, plan_service
 
 PROTOCOL = "2024-11-05"
 SERVER_INFO = {"name": "campus-one-click-mcp", "version": "1.0.0"}
 
+READ_ONLY = {"search_knowledge", "evaluate_policy", "plan_service"}
 TOOLS = [
+    {
+        "name": "plan_service",
+        "description": "根据实际 AgentArts 部门工作流和问题查找校园办理入口、准备清单。不提交申请。",
+        "inputSchema": {"type": "object", "properties": {
+            "workflow": {"type": "string", "enum": ["jiaowuzhushou", "xuegongzhushou", "houqinzhushou"]},
+            "question": {"type": "string", "minLength": 1, "maxLength": 1200},
+        }, "required": ["workflow", "question"]},
+    },
     {
         "name": "search_knowledge",
         "description": "在校内办事指南知识库里检索片段，返回文档名、分值与正文，用于给出带出处的回答。",
@@ -49,7 +59,7 @@ TOOLS = [
             "properties": {
                 "profile": {
                     "type": "object",
-                    "description": "画像字段，如 {grade:2, avg_score:82, gpa_rank_pct:18, "
+                    "description": "画像字段，如 {grade:2, avg_score:82, gpa_rank_pct:18, comprehensive_rank_pct:9, "
                                    "discipline:'无', poverty_certified:true, failed_courses:0}",
                 },
                 "question": {"type": "string", "description": "可选，自然语言描述（会抽取线索）"},
@@ -115,26 +125,6 @@ def tool_search_knowledge(args):
     return {"query": args["query"], "count": len(items), "hits": items}
 
 
-def tool_evaluate_policy(args):
-    from decision import extract_profile
-    from policy_rules import decision_details, evaluate_all, render_advice
-
-    profile = args.get("profile") or {}
-    question = args.get("question") or ""
-    merged = dict(extract_profile(question) or {}) if question else {}
-    merged.update(profile)
-    result = evaluate_all(merged)
-    names = {k: [i["policy"]["name"] for i in result[k]] for k in ("eligible", "blocked", "need_info")}
-    return {
-        "profile_used": merged,
-        "eligible": names["eligible"],
-        "blocked": names["blocked"],
-        "need_info": names["need_info"],
-        "answer": render_advice(result, merged),
-        "details": decision_details(result),
-    }
-
-
 def tool_submit_repair_ticket(args):
     from backend import store
     rec = store.create_ticket(
@@ -159,6 +149,7 @@ def tool_query_ticket(args):
 
 
 HANDLERS = {
+    "plan_service": plan_service,
     "search_knowledge": tool_search_knowledge,
     "evaluate_policy": tool_evaluate_policy,
     "submit_repair_ticket": tool_submit_repair_ticket,
@@ -169,7 +160,7 @@ HANDLERS = {
 # ----------------------------------------------------------------------
 # JSON-RPC 分发
 # ----------------------------------------------------------------------
-def handle(req):
+def handle(req, *, readonly=False):
     method = req.get("method")
     rid = req.get("id")
 
@@ -184,25 +175,24 @@ def handle(req):
     if method == "ping":
         return {"jsonrpc": "2.0", "id": rid, "result": {}}
     if method == "tools/list":
-        return {"jsonrpc": "2.0", "id": rid, "result": {"tools": TOOLS}}
+        return {"jsonrpc": "2.0", "id": rid, "result": {"tools": [t for t in TOOLS if not readonly or t["name"] in READ_ONLY]}}
     if method == "tools/call":
         params = req.get("params") or {}
         name = params.get("name")
         args = params.get("arguments") or {}
         fn = HANDLERS.get(name)
-        if not fn:
+        if not fn or (readonly and name not in READ_ONLY):
             return {"jsonrpc": "2.0", "id": rid,
                     "error": {"code": -32601, "message": "未知工具 %s" % name}}
         try:
             return {"jsonrpc": "2.0", "id": rid, "result": _ok(fn(args))}
-        except Exception as exc:
-            traceback.print_exc(file=sys.stderr)
-            return {"jsonrpc": "2.0", "id": rid, "result": _err("工具执行失败：%s" % exc)}
+        except Exception:
+            return {"jsonrpc": "2.0", "id": rid, "result": _err("工具执行失败，请核对参数")}
     return {"jsonrpc": "2.0", "id": rid,
             "error": {"code": -32601, "message": "未知方法 %s" % method}}
 
 
-def serve_http(host: str = "127.0.0.1", port: int = 8095):
+def serve_http(host: str = "127.0.0.1", port: int = 8095, readonly=True):
     """HTTP 模式：POST / 收一条或多条 JSON-RPC，返回 JSON（单条）或数组（批量）。"""
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -220,7 +210,7 @@ def serve_http(host: str = "127.0.0.1", port: int = 8095):
         def do_GET(self):
             if self.path.rstrip("/") in ("/health", ""):
                 return self._send(200, {"status": "ok", "server": SERVER_INFO,
-                                        "tools": [t["name"] for t in TOOLS]})
+                                        "tools": [t["name"] for t in TOOLS if not readonly or t["name"] in READ_ONLY]})
             return self._send(404, {"error": "not found"})
 
         def do_POST(self):
@@ -235,7 +225,7 @@ def serve_http(host: str = "127.0.0.1", port: int = 8095):
             batch = isinstance(data, list)
             out = []
             for req in (data if batch else [data]):
-                resp = handle(req)
+                resp = handle(req, readonly=readonly)
                 if resp is not None:
                     out.append(resp)
             if not out:
@@ -253,7 +243,7 @@ def serve_http(host: str = "127.0.0.1", port: int = 8095):
         httpd.server_close()
 
 
-def serve_stdio():
+def serve_stdio(readonly=False):
     try:
         sys.stdout.reconfigure(encoding="utf-8")
         sys.stderr.reconfigure(encoding="utf-8")
@@ -267,7 +257,7 @@ def serve_stdio():
             req = json.loads(line)
         except Exception:
             continue
-        resp = handle(req)
+        resp = handle(req, readonly=readonly)
         if resp is None:
             continue
         sys.stdout.write(json.dumps(resp, ensure_ascii=False) + "\n")
@@ -276,6 +266,7 @@ def serve_stdio():
 
 def main():
     parser = argparse.ArgumentParser(description="校园办事通 MCP 服务")
+    parser.add_argument("--readonly", action="store_true", help="stdio 仅启用公开指南、办理引导和资格自查")
     parser.add_argument("--http", action="store_true", help="以 HTTP 方式启动（默认 stdio）")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8095)
@@ -283,7 +274,7 @@ def main():
     if args.http:
         serve_http(args.host, args.port)
     else:
-        serve_stdio()
+        serve_stdio(args.readonly)
 
 
 if __name__ == "__main__":

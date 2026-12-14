@@ -1,0 +1,224 @@
+"""隔离浏览器回归。使用临时数据库和模拟运行时，要求已构建 Java 与 Vue。"""
+
+import os, sys, socket, subprocess, threading, time, uuid, tempfile, urllib.request, json
+from pathlib import Path
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+from playwright.sync_api import sync_playwright, expect
+
+
+def main():
+    project = Path(__file__).resolve().parents[2]
+    os.chdir(project)
+    sys.path.insert(0, str(project))
+    assert (
+        project / "campus-java/target/campus-server.jar"
+    ).exists(), "请先构建 Java 项目"
+    assert (project / "campus-web/dist/index.html").exists(), "请先构建前端"
+
+    tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+    root = Path(tmp.name)
+
+    class Fixture(BaseHTTPRequestHandler):
+        def do_POST(self):
+            q = json.loads(self.rfile.read(int(self.headers["Content-Length"])))[
+                "inputs"
+            ]["query"]
+            if "等待" in q:
+                time.sleep(3)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            route = (
+                "houqinzhushou"
+                if "场地" in q
+                else "xuegongzhushou" if "奖学金" in q else "jiaowuzhushou"
+            )
+            for e in [
+                dict(event="workflow_start", data=dict(workflow_name=route)),
+                dict(event="message", data=dict(text="测试回答。")),
+            ]:
+                self.wfile.write(("data: " + json.dumps(e) + "\n\n").encode())
+
+        def log_message(self, *args):
+            pass
+
+    def start(handler):
+        server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        return server
+
+    fixture = start(Fixture)
+    os.environ.update(
+        LLM_MODE="agentarts",
+        AGENTARTS_ENDPOINT=f"http://127.0.0.1:{fixture.server_port}",
+        AGENTARTS_API_KEY="fixture",
+        CAMPUS_INTERNAL_TOKEN=uuid.uuid4().hex,
+        CAMPUS_STORAGE="sqlite",
+        CAMPUS_DB=str(root / "ai.db"),
+    )
+    import llm
+
+    llm.OPENAI_API_KEY = ""
+    from backend import service, db, seed
+
+    db.init_db()
+    seed.seed_kb()
+    seed.seed_policies()
+    ai = start(service.Handler)
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    url = f"http://127.0.0.1:{port}"
+    env = dict(
+        os.environ,
+        PORT=str(port),
+        SERVER_ADDRESS="127.0.0.1",
+        CAMPUS_DB=str(root / "java.db"),
+        CAMPUS_AI_BASE=f"http://127.0.0.1:{ai.server_port}",
+        CAMPUS_WEB_DIR=str(Path("campus-web/dist").resolve()),
+    )
+    log = (root / "java.log").open("w")
+    java = subprocess.Popen(
+        ["java", "-jar", str(Path("campus-java/target/campus-server.jar").resolve())],
+        cwd=root,
+        env=env,
+        stdout=log,
+        stderr=log,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    try:
+        for i in range(100):
+            if java.poll() is not None:
+                raise Exception((root / "java.log").read_text(errors="ignore")[-1300:])
+            try:
+                if urllib.request.urlopen(url + "/api/health", timeout=1).status == 200:
+                    break
+            except OSError:
+                time.sleep(0.3)
+        errors = []
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(
+                channel=os.getenv("CAMPUS_BROWSER", "chrome") or None, headless=True
+            )
+            page = browser.new_page(viewport={"width": 1360, "height": 840})
+            page.set_default_timeout(6000)
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.on(
+                "response",
+                lambda r: print("HTTP", r.status, r.url) if r.status >= 400 else None,
+            )
+
+            def sign_in(name):
+                page.goto(url + "/chat")
+                page.get_by_placeholder("请输入账号").fill(name)
+                page.get_by_placeholder("请输入密码").fill("123456")
+                page.locator(".submit-btn").click()
+                page.locator(".chat-welcome").wait_for()
+                page.wait_for_timeout(600)
+
+            def ask(q):
+                page.locator(".chat-input textarea").fill(q)
+                page.locator(".chat-input textarea").press("Enter")
+
+            try:
+                sign_in("student")
+                ask("等待，场地预约需要提前多久提交？")
+                expect(page.locator(".preview")).to_contain_text("提前 1 天")
+                page.locator(".origin").wait_for()
+                expect(page.locator(".preview")).to_have_count(0)
+                page.get_by_text("新对话").click()
+                page.locator(".suggestion").first.click()
+                plan = page.locator(".plan")
+                plan.wait_for()
+                plan.get_by_text("实习", exact=True).click()
+                plan.get_by_text("2", exact=True).click()
+                expect(plan).to_contain_text("份数 · 2")
+                page.get_by_text("办理在读证明").click()
+                dialog = page.locator(".el-dialog").filter(visible=True).first
+                expect(dialog).to_contain_text("实习")
+                expect(dialog.locator("input[type=number]")).to_have_value("2")
+                page.keyboard.press("Escape")
+                page.get_by_text("新对话").click()
+                ask("成绩单每学期免费几份？")
+                plan.get_by_text("升学", exact=True).click()
+                plan.get_by_text("中英文", exact=True).click()
+                plan.get_by_text("3", exact=True).click()
+                plan.get_by_text("修改", exact=True).last.click()
+                plan.get_by_text("1", exact=True).click()
+                page.get_by_text("办理成绩单打印").click()
+                expect(dialog).to_contain_text("升学")
+                expect(dialog).to_contain_text("中英文")
+                expect(dialog.locator("input[type=number]")).to_have_value("1")
+                page.keyboard.press("Escape")
+                page.get_by_text("新对话").click()
+                ask("国家奖学金一年多少钱？")
+                page.get_by_text("先核对资格").click()
+                page.locator(".decision").wait_for()
+                expect(page.locator(".decision .fields .el-form-item")).to_have_count(7)
+                page.get_by_text("填入示例").click()
+
+                def run():
+                    page.get_by_text("开始判定", exact=True).click()
+                    page.locator("article").first.wait_for()
+
+                run()
+                expect(page.locator(".result aside")).to_contain_text("不可同时获得")
+                expect(page.locator("article")).to_have_count(2)
+                expect(page.locator(".result")).not_to_contain_text("[object")
+                for w, h in [(1360, 840), (902, 901), (390, 844), (320, 640)]:
+                    page.set_viewport_size({"width": w, "height": h})
+                    page.wait_for_timeout(350)
+                    assert page.evaluate(
+                        "document.documentElement.scrollWidth <= innerWidth+1"
+                    )
+                    assert page.locator(".decision").evaluate(
+                        "el=>el.scrollWidth <= el.clientWidth+1"
+                    ), w
+                page.set_viewport_size({"width": 1360, "height": 840})
+                rank = page.locator('input[aria-label="综合考评排名"]')
+                rank.fill("")
+                expect(page.locator("article")).to_have_count(0)
+                run()
+                page.locator(".fill button").first.click()
+                expect(rank).to_be_focused()
+                rank.fill("10.01")
+                run()
+                expect(page.locator(".result")).to_contain_text("未达条件")
+                expect(page.locator(".result aside")).to_have_count(0)
+                rank.fill("0")
+                page.get_by_text("开始判定", exact=True).click()
+                page.locator(".el-form-item__error").wait_for()
+                page.goto(url + "/decision")
+                page.locator(".decision textarea").fill(
+                    "我大二，成绩前8%，综测前9%，无违纪，无挂科，能申请国家奖学金吗？"
+                )
+                run()
+                expect(page.locator("article")).to_have_count(1)
+                expect(page.locator("article")).to_contain_text("初步符合")
+                page.goto(url + "/decision?topic=全部项目")
+                page.locator(".decision textarea").fill("国家奖学金")
+                run()
+                expect(page.locator("article")).to_have_count(6)
+                assert not errors, errors
+                print(
+                    "PASS browser: guided applications, scholarship, validation, 4 widths, natural language and scope"
+                )
+            except Exception:
+                print(errors, page.locator("body").inner_text()[-450:])
+                raise
+            finally:
+                browser.close()
+    finally:
+        java.terminate()
+        java.wait(timeout=12)
+        log.close()
+        ai.shutdown()
+        ai.server_close()
+        fixture.shutdown()
+        fixture.server_close()
+        db.close_connection()
+        tmp.cleanup()
+
+
+if __name__ == "__main__":
+    main()
