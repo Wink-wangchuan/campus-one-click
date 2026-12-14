@@ -166,6 +166,29 @@ def main():
                 page.wait_for_timeout(350)
                 assert example.evaluate(style) == resting
                 example.click()
+                for selector in (
+                    ".el-form-item__label",
+                    ".el-input__inner",
+                    ".el-textarea__inner",
+                    ".el-select__selected-item",
+                ):
+                    expect(page.locator(".intake " + selector).first).to_have_css(
+                        "text-align", "center"
+                    )
+                assert page.locator(".intake .el-form-item__label").evaluate_all(
+                    """labels => labels.every(label => {
+                      const range = document.createRange()
+                      range.selectNodeContents(label)
+                      const text = range.getBoundingClientRect()
+                      const item = label.closest('.el-form-item').getBoundingClientRect()
+                      return Math.abs(text.left + text.right - item.left - item.right) < 4
+                    })"""
+                )
+                score = page.locator('input[aria-label="学习成绩排名"]')
+                box = score.bounding_box()
+                score.hover()
+                expect(page.locator(".fields .unit").first).to_be_visible()
+                assert score.bounding_box() == box
                 expect(page.locator(".decision .fields").last.locator(".el-form-item")).to_have_count(1)
                 assert page.locator(".decision .fields").last.evaluate(
                     "row => row.firstElementChild.clientWidth === row.clientWidth"
@@ -213,9 +236,34 @@ def main():
                 page.locator(".decision textarea").fill("国家奖学金")
                 run()
                 expect(page.locator("article")).to_have_count(6)
+                page.goto(url + "/services")
+                lab = page.get_by_role("link", name="实验室机房预约（在新标签页打开）")
+                expect(lab).to_have_attribute("href", "https://lab.nebulark.me/")
+                expect(lab).to_have_attribute("rel", "noopener noreferrer")
+                page.get_by_role("button", name="后勤服务").click()
+                search = page.locator(".search input")
+                for keyword in ("机房", "实验室预约", "LAB"):
+                    search.fill(keyword)
+                    expect(lab).to_be_visible()
+                    expect(page.locator(".service-card")).to_have_count(1)
+                page.context.route(
+                    "https://lab.nebulark.me/**",
+                    lambda route: route.fulfill(status=200, body="lab"),
+                )
+                with page.expect_popup() as popup:
+                    lab.click()
+                expect(popup.value).to_have_url("https://lab.nebulark.me/")
+                popup.value.close()
+                expect(page).to_have_url(url + "/services")
+                expect(page.locator(".el-drawer:visible")).to_have_count(0)
+                search.fill("")
+                page.get_by_role("button", name="教务服务").click()
+                expect(lab).to_have_count(0)
+                page.locator(".service-card").filter(has_text="在读证明").first.click()
+                expect(page.locator(".el-drawer:visible")).to_contain_text("在读证明")
                 assert not errors, errors
                 print(
-                    "PASS browser: guided applications, scholarship, validation, 4 widths, natural language and scope"
+                    "PASS browser: guided applications, scholarship, validation, 4 widths, natural language, scope and lab link"
                 )
             except Exception:
                 print(errors, page.locator("body").inner_text()[-450:])

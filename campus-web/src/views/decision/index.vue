@@ -40,8 +40,8 @@
               <el-input v-else :ref="el => inputs[field.key] = el" clearable
                 v-model="form[field.key]" :inputmode="field.key === 'failed_courses' ? 'numeric' : 'decimal'"
                 :aria-label="field.label" :placeholder="field.unit === '%' ? '如 10' : field.min + ' – ' + field.max">
-                <template v-if="field.unit === '%'" #prefix><span class="prefix">前</span></template>
-                <template v-if="field.unit" #suffix>{{ field.unit }}</template>
+                <template v-if="field.unit === '%'" #prefix>前</template>
+                <template v-if="field.unit" #suffix><span class="unit">{{ field.unit }}</span></template>
               </el-input>
             </el-form-item>
           </div>
@@ -231,9 +231,13 @@ h3 { font-size: 16px; }
 .form-actions button + button::before { content: ""; height: 12px; border-left: 1px solid #d8e0ed; }
 .form-actions button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 3px; }
 .intake :deep(.el-form-item) { margin-bottom: 0; min-width: 0; }
-.intake :deep(.el-form-item__label) {
+.intake :deep(.el-form-item .el-form-item__label) {
   display: flex;
+  width: 100%;
   align-items: baseline;
+  justify-content: center;
+  padding: 0;
+  text-align: center;
   margin-bottom: 6px;
   font-size: 13px;
   font-weight: 500;
@@ -242,11 +246,21 @@ h3 { font-size: 16px; }
 }
 .intake :deep(.el-input__wrapper),
 .intake :deep(.el-select__wrapper) { min-height: 36px; padding: 0 11px; }
+/* 等宽留白让选中值保持在控件中央，清空图标出现时也不会移动。 */
+.intake :deep(.el-select__wrapper) { position: relative; padding-inline: 34px; }
+.intake :deep(.el-select__suffix) { position: absolute; right: 11px; }
+.intake :deep(.el-select__selected-item),
+.intake :deep(.el-textarea__inner),
+.intake :deep(.el-input__inner) { text-align: center; }
 .intake :deep(.el-textarea__inner) { padding: 8px 11px; line-height: 1.6; }
-.intake :deep(.el-form-item__error) { position: static; line-height: 1.4; }
+.intake :deep(.el-form-item__error) { position: static; line-height: 1.4; width: 100%; text-align: center; }
 .intake :deep(.is-error .el-input__wrapper) { box-shadow: 0 0 0 1px var(--el-color-danger) inset !important; }
 .intake :deep(.el-input__inner) { font-variant-numeric: tabular-nums; }
-.prefix { margin-right: 7px; }
+.fields :deep(.el-input__wrapper) { position: relative; padding-inline: 36px; }
+.fields :deep(.el-input__prefix) { position: absolute; left: 11px; }
+.fields :deep(.el-input__suffix) { position: absolute; right: 11px; }
+.fields :deep(.el-input__suffix-inner) { gap: 3px; }
+.fields :deep(.el-input__suffix-inner > :first-child) { margin-left: 0; }
 .intake .description { margin-top: 14px; }
 .optional, .condition-head span { color: var(--ink-3); font-size: 12px; font-weight: 400; }
 .optional { margin-left: 7px; }
@@ -257,8 +271,9 @@ h3 { font-size: 16px; }
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 4px;
+  justify-content: center;
+  text-align: center;
+  gap: 4px 12px;
 }
 .condition-head h3 { font-size: 14px; }
 .fields { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 12px 16px; }
@@ -268,7 +283,7 @@ h3 { font-size: 16px; }
   .fields { grid-auto-flow: row; }
   .form-actions, .form-actions button + button { gap: 8px; }
 }
-.intake .missing :deep(.el-form-item__label) { color: #a65c08; }
+.intake .el-form-item.missing :deep(.el-form-item__label) { color: #a65c08; }
 .result { scroll-margin-top: 82px; overflow-wrap: anywhere; font-size: 14px; line-height: 1.7; }
 .intro { max-width: 320px; padding: 44px 8px; margin: auto; text-align: center; }
 .intro .el-icon { font-size: 26px; color: #2863de; background: #edf4ff; border-radius: 16px; padding: 16px; box-sizing: content-box; margin-bottom: 12px; }

@@ -3,11 +3,11 @@
     <div class="page-head">
       <div>
         <h1>办事大厅</h1>
-        <p>9 类高频校园事项，选择卡片即可发起；也可以直接在智能办事里说一句话。</p>
+        <p>选择事项查看办理流程，也可以在智能办事里描述需求。</p>
       </div>
       <el-input
         v-model="keyword"
-        placeholder="搜索事项，如：在读证明、请假、场地"
+        placeholder="搜索事项，如在读证明、请假、机房预约"
         prefix-icon="Search"
         clearable
         class="search"
@@ -27,11 +27,13 @@
     </div>
 
     <div v-if="filtered.length" class="service-grid">
-      <article
+      <component
         v-for="item in filtered"
+        :is="item === lab ? 'a' : 'article'"
         :key="item.code"
+        v-bind="item === lab ? labLink : {}"
         class="service-card"
-        @click="openDetail(item)"
+        @click="item !== lab && openDetail(item)"
       >
         <div class="card-top">
           <span class="tag cyan">{{ item.category }}</span>
@@ -41,9 +43,10 @@
         <p>{{ item.summary }}</p>
         <div class="card-foot">
           <span class="dept">{{ item.department }}</span>
-          <span class="go">{{ isStudent ? '立即办理' : '查看流程' }} <el-icon><Right /></el-icon></span>
+          <span v-if="item === lab" class="go">前往预约 <el-icon><TopRight /></el-icon></span>
+          <span v-else class="go">{{ isStudent ? '立即办理' : '查看流程' }} <el-icon><Right /></el-icon></span>
         </div>
-      </article>
+      </component>
     </div>
     <div v-else class="empty">没有匹配的事项</div>
 
@@ -114,21 +117,41 @@ const drawer = ref(false)
 const current = ref(null)
 const applyVisible = ref(false)
 
+// 大厅外链不进入校内申请、审批或统计流程。
+const labLink = {
+  href: 'https://lab.nebulark.me/',
+  target: '_blank',
+  rel: 'noopener noreferrer',
+  'aria-label': '实验室机房预约（在新标签页打开）'
+}
+const lab = {
+  code: 'external-lab',
+  name: '实验室机房预约',
+  category: '后勤服务',
+  department: 'lab.nebulark.me',
+  sla: '外部系统',
+  summary: '前往实验室预约系统，选择机房和使用时段。',
+  keywords: ['实验室预约', '预约实验室', '预约机房', '电脑室', '计算机房', '上机', 'lab']
+}
+const catalog = computed(() => {
+  const items = [...services.value]
+  const venue = items.findIndex(s => s.name === '场地预约')
+  items.splice(venue === -1 ? items.length : venue + 1, 0, lab)
+  return items
+})
+
 const categories = computed(() => {
-  const set = new Set(services.value.map((s) => s.category))
+  const set = new Set(catalog.value.map((s) => s.category))
   return ['全部', ...Array.from(set)]
 })
 
 const filtered = computed(() => {
-  const kw = keyword.value.trim()
-  return services.value.filter((s) => {
+  const kw = keyword.value.trim().toLowerCase()
+  return catalog.value.filter((s) => {
     const catOk = activeCat.value === '全部' || s.category === activeCat.value
     const kwOk =
       !kw ||
-      s.name.includes(kw) ||
-      s.summary.includes(kw) ||
-      s.department.includes(kw) ||
-      (s.keywords || []).some((k) => k.includes(kw))
+      [s.name, s.summary, s.department, ...(s.keywords || [])].some(text => text?.toLowerCase().includes(kw))
     return catOk && kwOk
   })
 })
@@ -194,7 +217,7 @@ onMounted(async () => {
 
 .service-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(268px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(268px, 100%), 1fr));
   gap: 16px;
 }
 
@@ -211,6 +234,10 @@ onMounted(async () => {
   gap: 10px;
   box-shadow: var(--shadow-1);
 }
+
+a.service-card { color: inherit; }
+a.service-card:hover { opacity: 1; }
+a.service-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 
 .service-card:hover {
   transform: translateY(-3px);
