@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "campus-guide-mcp"
+version = "1.0.0"
+description = "Read-only campus FAQ and funding standards for AgentArts"
+requires-python = ">=3.10"
+dependencies = ["mcp>=1.12,<2"]
+
+[project.scripts]
+campus-guide-mcp = "campus_public.server:main"
+
+[tool.setuptools]
+packages = ["campus_public"]
+
+[tool.setuptools.package-data]
+campus_public = ["catalog.json"]
