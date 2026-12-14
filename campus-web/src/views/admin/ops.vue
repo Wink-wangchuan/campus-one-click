@@ -45,6 +45,7 @@
       </div>
     </div>
 
+    <PolicyLibrary admin />
     <div class="card" style="margin-top: 16px">
       <div class="card-title"><h2>历史评估</h2></div>
       <el-table :data="evalRuns" size="small">
@@ -80,6 +81,19 @@
       </div>
       <el-table :data="traces" size="small">
         <el-table-column prop="created_at" label="时间" width="170" />
+        <el-table-column type="expand">
+          <template #default="{ row }">
+            <section class="execution">
+              <b>{{ row.agent }} · {{ row.trace_id }}</b>
+              <p v-if="row.first_ms != null">首次正文 {{ row.first_ms }} ms</p>
+              <div v-for="(n, i) in row.nodes" :key="i" class="node">
+                <span>{{ n.name }}</span>
+                <progress :value="n.ms" :max="Math.max(1, row.total_ms)" />
+                <span>{{ n.ms }} ms</span>
+              </div>
+            </section>
+          </template>
+        </el-table-column>
         <el-table-column prop="agent" label="智能体" width="110" />
         <el-table-column label="回答来源" width="152">
           <template #default="{ row }">
@@ -97,7 +111,7 @@
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="question" label="问题（已脱敏）" min-width="220" show-overflow-tooltip />
+        <el-table-column v-if="!user.presenting" prop="question" label="问题（已脱敏）" min-width="220" show-overflow-tooltip />
         <el-table-column prop="total_ms" label="耗时(ms)" width="100" />
         <el-table-column prop="cost_cny" label="成本(元)" width="90" />
         <el-table-column label="工具" width="140">
@@ -134,6 +148,9 @@
 </template>
 
 <script setup>
+import { useUserStore } from '@/store/user'
+const user = useUserStore()
+import PolicyLibrary from '@/components/PolicyLibrary.vue'
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { getEvalRuns, getMetrics, getTraces, runEval, runRegression, getPilot } from '@/api'
@@ -221,6 +238,10 @@ onMounted(refresh)
 </script>
 
 <style scoped>
+.execution { padding: 12px 20px; }
+.node { display: grid; gap: 10px; align-items: center; grid-template-columns: 140px minmax(60px, 320px) 100px; padding: 4px; }
+.node progress { width: 100%; accent-color: #3465d9; }
+
 .head-actions {
   display: flex;
   flex-wrap: wrap;

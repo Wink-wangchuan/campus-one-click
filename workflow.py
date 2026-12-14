@@ -33,6 +33,7 @@ from plugins import call_tool, TOOLS
 from config import HIT_THRESHOLD, LLM_MODE
 from vision_plugin import analyze_fault_image          # 图像理解（"能看"）
 from mcp_client import call_tool as call_mcp, ToolUnavailable
+from config import SCHOOL_DIR, DATA_DIR
 from agentarts.campus_mcp.campus_public.lookup import lookup as lookup_faq
 from decision import decide as run_decision            # 政策规则推理（"能算"）
 
@@ -426,7 +427,7 @@ def node_judge(state, tracer):
     elif amounts := _aid_amounts(state["question"]):
         state["branch"] = "aid_amount"
         state["aid_amounts"] = amounts
-    elif state.get("fast") and (faq := lookup_faq(state["question"])):
+    elif SCHOOL_DIR == DATA_DIR and state.get("fast") and (faq := lookup_faq(state["question"])):
         state.update(faq=faq, branch="faq")
     elif state["hit"] or LLM_MODE.lower() == "agentarts":
         # 平台有自己的检索与会话上下文，追问可能没有本地关键词。

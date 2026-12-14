@@ -46,6 +46,7 @@ from config import (TRACE_FILE, CHARS_PER_TOKEN, PRICE_PER_1K_PROMPT,
 # ----------------------------------------------------------------------
 # 一、Token 与成本估算
 # ----------------------------------------------------------------------
+answer_observer = ContextVar("answer_observer", default=None)
 span_observer = ContextVar("span_observer", default=None)
 
 

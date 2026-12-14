@@ -22,7 +22,7 @@ import glob
 import json
 import os
 
-from config import KB_DIR, DATA_DIR, EVAL_FILE, TICKET_FILE, TRACE_FILE
+from config import KB_DIR, SCHOOL_DIR, EVAL_FILE, TICKET_FILE, TRACE_FILE
 from knowledge_base import KnowledgeBase
 from backend import db, store
 
@@ -64,7 +64,7 @@ def seed_kb() -> dict:
 # ----------------------------------------------------------------------
 def seed_policies(path: str = None) -> dict:
     """把 data/policies.json 里的政策和字段名映射一起入库。"""
-    path = path or os.path.join(DATA_DIR, "policies.json")
+    path = path or os.path.join(SCHOOL_DIR, "policies.json")
     with open(path, encoding="utf-8") as f:
         data = json.load(f)
     n = store.replace_policies(data.get("policies", []))

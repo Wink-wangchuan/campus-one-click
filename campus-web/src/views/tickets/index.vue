@@ -35,12 +35,12 @@
           <div class="meta">
             <span class="cat">{{ t.category }}</span>
             <span v-if="t.urgency === '紧急'" class="urgent">紧急</span>
-            <span class="loc">{{ t.location }}</span>
+            <span class="loc">{{ userStore.presenting ? '地点已隐藏' : t.location }}</span>
           </div>
-          <p class="desc">{{ t.description }}</p>
+          <p class="desc">{{ userStore.presenting ? '描述已隐藏' : t.description }}</p>
           <div class="foot">
             <span>{{ (t.created_at || '').toString().slice(0, 16) }}</span>
-            <span v-if="t.contact">联系电话 {{ t.contact }}</span>
+            <span v-if="!userStore.presenting && t.contact">联系电话 {{ t.contact }}</span>
             <span v-if="t.source === 'photo'">来源：拍照识别</span>
             <span v-if="t.rating" class="rated">已评价 {{ t.rating }} 星</span>
           </div>
@@ -69,7 +69,7 @@
             </el-button>
           </div>
         </div>
-        <img v-if="images[key(t)]" :src="images[key(t)]" class="thumb" alt="报修照片" />
+        <img v-if="!userStore.presenting && images[key(t)]" :src="images[key(t)]" class="thumb" alt="报修照片" />
       </article>
     </div>
 
@@ -172,7 +172,7 @@ async function load() {
     tickets.value.forEach(async (t) => {
       const file = t.image_path
       const k = key(t)
-      if (file && !images[k]) {
+      if (!userStore.presenting && file && !images[k]) {
         try {
           const blob = await aiUploadBlob(file)
           images[k] = URL.createObjectURL(blob)

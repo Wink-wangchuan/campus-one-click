@@ -198,6 +198,9 @@ class ServiceTest(unittest.TestCase):
         key = service._chat_session(body, user)
         with patch("workflow.call_mcp", side_effect=AssertionError):
             response = self.post("/api/chat", dict(body, question="我大二，成绩前8%，能申请国奖吗？"))[1]
+            handoff = dict(body, handoff=response["handoff"])
+            self.assertEqual(self.post("/api/chat/conditions", handoff)[1]["profile"]["grade"], 2)
+            self.assertEqual(self.post("/api/chat/conditions", handoff, "student-b")[0], 409)
             self.assertTrue(response["steps"])
             self.assertNotIn("context", response)
             self.assertNotIn("spans", response)
@@ -207,6 +210,7 @@ class ServiceTest(unittest.TestCase):
             self.assertFalse(conversation.read(service._chat_session(dict(body, conversation_id="another"), user)))
             follow = self.post("/api/chat", dict(body, question="综测前9%，无挂科，无违纪"))[1]
             self.assertEqual(follow["decision"]["eligible"], ["国家奖学金"])
+            self.assertEqual(self.post("/api/chat/conditions", handoff)[0], 409)
         turn, state = conversation.start_turn(key)
         self.assertEqual(self.post("/api/chat/reset", body)[0], 200)
         conversation.save(key, state, turn)
@@ -219,6 +223,33 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual(resolve(q, {}, previous, fast=True)[0], "在读证明最快多久能拿到")
         self.assertEqual(resolve(q, {}, previous)[0], "关于在读证明，" + q)
         self.assertEqual(resolve("那加急要多久", {}, previous, fast=True)[0], "关于在读证明，那加急要多久")
+
+    def test_policy_versions_match_import_and_notice_requires_verified_date(self):
+        from backend.policy_registry import reminder
+        from datetime import date
+        report = self.get("/api/policies")[1]["versions"]
+        self.assertEqual(len(report), 6)
+        self.assertTrue(all(all(row["checks"].values()) for row in report), report[0]["checks"])
+        meta = {"verified_version": "v1", "notice": "测试通知", "checked": "2026-09-01",
+                "opens": "2026-09-02", "closes": "2026-09-16"}
+        self.assertFalse(reminder(meta, "v2", date(2026, 9, 16)))
+        self.assertFalse(reminder(meta, "v1", date(2026, 9, 17)))
+        self.assertEqual(reminder(meta, "v1", date(2026, 9, 16)), "今天截止")
+
+    def test_stream_only_contains_completed_message_sentences(self):
+        from backend import conversation
+        from llm import _stream_agentarts
+        key = ("student-a", "stream")
+        conversation.begin(key)
+        try:
+            body = [("data: " + json.dumps(dict(event=k, data={"text": v})) + "\n").encode()
+                    for k,v in (("task_start", "内部字段"), ("message", "首句。后续"))]
+            _stream_agentarts(body, lambda s: conversation.append(key, s))
+            info = conversation.snapshot(key)
+            self.assertEqual("首句。", info["text"])
+            self.assertIsNotNone(info["first_ms"])
+        finally:
+            conversation.finish(key)
 
     def test_inactive_session_expires(self):
         from backend import conversation

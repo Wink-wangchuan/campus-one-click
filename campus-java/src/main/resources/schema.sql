@@ -98,3 +98,13 @@ CREATE INDEX IF NOT EXISTS idx_app_status ON application(status);
 CREATE INDEX IF NOT EXISTS idx_app_log_no ON application_log(app_no);
 CREATE INDEX IF NOT EXISTS idx_request_status ON account_request(status);
 CREATE INDEX IF NOT EXISTS idx_login_log_time ON login_log(created_at);
+
+CREATE TABLE IF NOT EXISTS application_draft (
+    owner_id TEXT NOT NULL,
+    service_code TEXT NOT NULL,
+    form_json TEXT NOT NULL,
+    revision TEXT NOT NULL,
+    saved_at TEXT NOT NULL,
+    expires_at INTEGER NOT NULL,
+    PRIMARY KEY(owner_id, service_code)
+);

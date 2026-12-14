@@ -58,7 +58,7 @@ public class ApplicationService {
         Map<String, String> form = dto.form() == null ? Map.of() : dto.form();
         validateFields(item, form);
         List<Map<String, Object>> materials = normalizeMaterials(dto.materials());
-        validateMaterials(item, materials);
+        validateMaterials(item, form, materials);
 
         String now = Times.now();
         Application app = new Application();
@@ -83,6 +83,52 @@ public class ApplicationService {
 
         writeLog(app.getAppNo(), "", PENDING, "提交申请", "材料已提交，等待辅导员审批", user.name());
         return toVO(app, user, true);
+    }
+
+    @Transactional
+    public ApplicationVO resubmit(String appNo, LoginUser user, ApplicationCreateDTO dto) {
+        Application app = require(appNo);
+        if (!Roles.STUDENT.equals(user.role()) || !user.username().equals(app.getOwnerId())) {
+            throw new BizException("仅申请人可以补交材料");
+        }
+        requireStatus(app, REJECTED);
+        if (!app.getServiceCode().equals(dto.serviceCode())) throw new BizException("请按原事项补交");
+        ServiceItem item = catalogService.require(app.getServiceCode());
+        Map<String, String> form = dto.form() == null ? Map.of() : dto.form();
+        validateFields(item, form);
+        var materials = normalizeMaterials(dto.materials());
+        validateMaterials(item, form, materials);
+        var previous = catalogService.parseObject(app.getFormJson());
+        var changes = new ArrayList<String>();
+        for (var field : catalogService.parseArray(item.getFieldsJson())) {
+            String key = field.get("key").toString();
+            if (!java.util.Objects.equals(form.get(key), previous.get(key))) changes.add(field.get("label").toString());
+        }
+        var old = catalogService.parseArray(app.getMaterialsJson());
+        for (var m : materials) {
+            if (!old.contains(m)) changes.add(m.get("label").toString());
+        }
+        for (var m : old) {
+            if (materials.stream().noneMatch(n -> m.get("label").equals(n.get("label")))) {
+                changes.add("移除" + m.get("label"));
+            }
+        }
+        if (changes.isEmpty()) throw new BizException("请按退回意见修改内容或替换附件");
+        app.setFormJson(writeJson(form));
+        app.setMaterialsJson(writeJson(materials));
+        app.setUpdatedAt(Times.now());
+        app.setStatus(PENDING);
+        app.setRejectReason("");
+        app.setHandler("");
+        updateStatus(app, REJECTED);
+        writeLog(app.getAppNo(), REJECTED, PENDING, "补交申请", "已修改 " + String.join("、", changes), user.name());
+        return toVO(app, user, true);
+    }
+
+    private void updateStatus(Application app, String from) {
+        var condition = new LambdaQueryWrapper<Application>()
+                .eq(Application::getId, app.getId()).eq(Application::getStatus, from);
+        if (applicationMapper.update(app, condition) != 1) throw new BizException("事项状态已更新，请刷新");
     }
 
     // ==================== 查询 ====================
@@ -177,7 +223,7 @@ public class ApplicationService {
 
         app.setStatus(target);
         app.setUpdatedAt(Times.now());
-        applicationMapper.updateById(app);
+        updateStatus(app, from);
         writeLog(appNo, from, target, logAction, logNote, user.name());
         return toVO(app, user, true);
     }
@@ -299,6 +345,9 @@ public class ApplicationService {
         for (Map<String, Object> def : defs) {
             boolean required = Boolean.TRUE.equals(def.get("required"));
             String key = String.valueOf(def.getOrDefault("key", ""));
+            if (form.get(key) != null && !form.get(key).isBlank()
+                    && def.get("options") instanceof List<?> choices && !choices.isEmpty()
+                    && !choices.contains(form.get(key))) throw new BizException("请重新选择" + def.get("label"));
             if (required && (form.get(key) == null || form.get(key).isBlank())) {
                 throw new BizException("请填写：" + def.getOrDefault("label", key));
             }
@@ -323,11 +372,17 @@ public class ApplicationService {
         return list;
     }
 
-    private void validateMaterials(ServiceItem item, List<Map<String, Object>> uploaded) {
-        List<Map<String, Object>> required = catalogService.parseArray(item.getMaterialsJson())
-                .stream()
-                .filter(m -> Boolean.TRUE.equals(m.get("required")))
-                .toList();
+    private void validateMaterials(ServiceItem item, Map<String, String> form, List<Map<String, Object>> uploaded) {
+        var active = catalogService.materials(item).stream()
+                .filter(m -> m.get("award") == null || m.get("award").equals(form.get("award"))).toList();
+        var labels = new java.util.HashSet<Object>();
+        for (var upload : uploaded) {
+            Object label = upload.get("label");
+            if (!labels.add(label) || active.stream().noneMatch(m -> label.equals(m.get("label")))) {
+                throw new BizException("请按当前项目的材料清单上传");
+            }
+        }
+        var required = active.stream().filter(m -> Boolean.TRUE.equals(m.get("required"))).toList();
         for (Map<String, Object> def : required) {
             String label = String.valueOf(def.getOrDefault("label", ""));
             boolean ok = uploaded.stream().anyMatch(m -> label.equals(m.get("label")));
@@ -370,6 +425,8 @@ public class ApplicationService {
 
     private List<String> actionsFor(Application a, LoginUser viewer) {
         List<String> actions = new ArrayList<>();
+        if (REJECTED.equals(a.getStatus()) && Roles.STUDENT.equals(viewer.role())
+                && a.getOwnerId().equals(viewer.username())) actions.add("resubmit");
         if (PENDING.equals(a.getStatus())) {
             if (viewer.can(Roles.APP_APPROVE)) {
                 actions.add("approve");

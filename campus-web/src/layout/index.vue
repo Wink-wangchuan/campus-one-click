@@ -19,7 +19,7 @@
             <strong>{{ user.name || '校园用户' }}</strong>
           </div>
         </div>
-        <div class="role-card-info">
+        <div v-if="!userStore.presenting" class="role-card-info">
           <div><span>性别</span><strong>{{ user.gender || '—' }}</strong></div>
           <div><span>{{ deptLabel }}</span><strong>{{ user.dept || '—' }}</strong></div>
           <div><span>{{ idLabel }}</span><strong>{{ user.studentNo || user.username || '—' }}</strong></div>
@@ -70,6 +70,7 @@
         </div>
 
         <div class="topbar-right">
+          <Inbox v-if="isStudentRole" />
           <div class="clock">{{ clockText }}</div>
           <el-dropdown trigger="click" @command="onCommand">
             <div class="user-chip">
@@ -84,6 +85,7 @@
             </div>
             <template #dropdown>
               <el-dropdown-menu>
+                <el-dropdown-item command="present">{{ userStore.presenting ? '退出匿名演示' : '开启匿名演示' }}</el-dropdown-item>
                 <el-dropdown-item command="profile">个人中心</el-dropdown-item>
                 <el-dropdown-item command="password">修改密码</el-dropdown-item>
                 <el-dropdown-item command="logout" divided>退出登录</el-dropdown-item>
@@ -94,12 +96,18 @@
       </header>
 
       <main ref="content" class="content">
-        <router-view v-slot="{ Component }">
+        <div v-if="userStore.presenting && route.path === '/admin/users'" class="page">匿名演示期间隐藏账号列表。可通过右上角菜单退出演示。</div>
+        <router-view v-else v-slot="{ Component }">
           <transition name="page" mode="out-in">
             <component :is="Component" :key="route.path" />
           </transition>
         </router-view>
       </main>
+      <nav v-if="isMobile && isStudentRole" class="dock" aria-label="快速导航">
+        <router-link v-for="[path, title, icon] in dock" :key="path" :to="path">
+          <el-icon><component :is="icon" /></el-icon>{{ title }}
+        </router-link>
+      </nav>
     </div>
 
     <el-dialog v-model="passwordVisible" title="修改密码" width="420px">
@@ -128,6 +136,9 @@
 </template>
 
 <script setup>
+import Inbox from '@/components/Inbox.vue'
+const dock = [['/dashboard','首页','House'],['/chat','问答','ChatDotRound'],['/services','办事','Grid'],
+  ['/applications','进度','Tickets'],['/profile','我的','User']]
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
@@ -138,7 +149,7 @@ import { ROLE_ACCESS } from '@/constants/access'
 const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
-const user = computed(() => userStore.user || {})
+const user = computed(() => userStore.presenting ? { name: '演示' + userStore.role } : userStore.user || {})
 const role = computed(() => userStore.role)
 const access = computed(() => ROLE_ACCESS[role.value])
 const accent = computed(() => access.value?.accent || '#2563eb')
@@ -229,6 +240,11 @@ function syncViewport() {
 }
 
 function onCommand(command) {
+  if (command === 'present') {
+    userStore.togglePresentation()
+    ElMessage.info(userStore.presenting ? '已隐藏账户资料。请仅用演示数据，勿展示真实附件和自由文本。' : '已退出匿名演示')
+    return
+  }
   if (command === 'logout') {
     userStore.doLogout().then(() => {
       ElMessage.success('已退出登录')
@@ -308,6 +324,11 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+.dock { display: flex; justify-content: space-around; padding: 6px 0 calc(6px + env(safe-area-inset-bottom)); background: white; border-top: 1px solid #e3ebf6; }
+.dock a { color: #576a87; flex: 1; display: grid; font-size: 11px; gap: 3px; justify-items: center; padding: 3px; }
+.dock .el-icon { font-size: 19px; }
+.dock .router-link-active { color: #205ae0; font-weight: 600; }
+
 .shell {
   display: flex;
   height: 100vh;

@@ -462,7 +462,7 @@ def api_chat(body: dict, user: dict = None) -> dict:
               "vision": upload["vision"] if upload else None,
               "request_id": f"photo:{upload['id']}" if upload else None}
     from backend import conversation
-    from observability import span_observer
+    from observability import span_observer, answer_observer
     session = _chat_session(body, user)
     remember = bool(session and body.get("remember") is True and not image_path)
     context, reused = {}, ""
@@ -479,6 +479,7 @@ def api_chat(body: dict, user: dict = None) -> dict:
     key = (user["user_id"], req_id) if user and req_id else None
     steps, observe = conversation.begin(key)
     token = span_observer.set(observe)
+    stream_token = answer_observer.set((lambda text: conversation.append(key, text)) if key else None)
     try:
         resp = get_router().answer(question, contact=read_text(body, "contact", 100),
                                    image_path=image_path, profile=profile, repair=repair,
@@ -486,9 +487,16 @@ def api_chat(body: dict, user: dict = None) -> dict:
                                    session_id=cloud_session,
                                    fast=body.get("mode") == "auto" and not profile and not image_path)
     finally:
+        answer_observer.reset(stream_token)
         span_observer.reset(token)
+        first_ms = conversation.snapshot(key).get("first_ms")
         conversation.finish(key)
     resp["steps"] = steps
+    if first_ms is not None and resp.get("provider") == "agentarts":
+        resp["first_ms"] = first_ms
+        for step in resp.get("trace_record", {}).get("spans", []):
+            if step.get("name") == "大模型节点":
+                step.setdefault("attrs", {})["first_ms"] = first_ms
     if remember:
         # 新版聊天组件只展示白名单步骤，无需返回内部检索上下文和节点属性。
         resp.pop("context", None)
@@ -498,7 +506,10 @@ def api_chat(body: dict, user: dict = None) -> dict:
                     or step["label"] == "生成回答" and resp.get("degraded")):
                 step["status"] = "fallback"
         if resp.get("branch") in ("knowledge", "faq", "aid_amount", "decision") and not resp.get("degraded"):
+            context["turn"] = turn
             conversation.save(session, context, turn)
+            if context.get("fields") and resp.get("decision"):
+                resp["handoff"] = turn
             resp["topic"] = context.get("topic", "")
             resp["continued"] = reused
         else:
@@ -1021,7 +1032,8 @@ class Handler(BaseHTTPRequestHandler):
                     q, category=params.get("category") or None,
                     top_k=read_int(params["k"], "k", 1, 20) if params.get("k") else None))
             if path == "/api/policies":
-                return self._json({"policies": store.list_policies(),
+                from backend.policy_registry import report
+                return self._json({"policies": store.list_policies(), "versions": report(),
                                    "field_labels": store.load_policies_dict().get("field_labels", {})})
             if path == "/api/tickets":
                 tickets = store.list_tickets(
@@ -1034,9 +1046,9 @@ class Handler(BaseHTTPRequestHandler):
                 t = store.get_ticket(m.group(1).upper(), owner_id=ticket_scope(user))
                 return self._json(ticket_response(t, user) if t else {"error": "工单不存在"}, 200 if t else 404)
             if path == "/api/chat/progress":
-                from backend.conversation import progress
+                from backend.conversation import snapshot
                 req_id = read_text(params, "request_id", 64, required=True)
-                return self._json({"steps": progress((user["user_id"], req_id))})
+                return self._json(snapshot((user["user_id"], req_id)))
             if path == "/api/pilot":
                 return self._json(pilot.summary())
             if path == "/api/traces":
@@ -1122,6 +1134,12 @@ class Handler(BaseHTTPRequestHandler):
                                                    read_text(body, "receipt", 64, required=True), outcome))
                 except PermissionError:
                     raise RequestError("反馈凭据已失效，请重新提问", 403)
+            if path == "/api/chat/conditions":
+                from backend.conversation import read
+                state = read(_chat_session(body, user))
+                if state.get("turn") != read_text(body, "handoff", 64, required=True):
+                    raise RequestError("对话条件已经更新或过期，请重新核对", 409)
+                return self._json({"profile": state.get("fields", {}), "topic": state.get("topic", "")})
             if path == "/api/chat/reset":
                 from backend.conversation import save
                 save(_chat_session(body, user), {})

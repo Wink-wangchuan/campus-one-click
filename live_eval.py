@@ -126,11 +126,11 @@ def main():
         start = time.perf_counter()
         row = {"id": case["id"]}
         try:
-            reply = post("ai/chat", dict(question=case["question"], no_ticket=True,
+            reply = post("ai/chat", dict(question=case["question"], no_ticket=True, request_id=uuid.uuid4().hex,
                                          mode="auto" if args.auto else "detail",
                                          conversation_id=uuid.uuid4().hex), token)
             row.update({k: reply.get(k) for k in ("provider", "workflow", "degraded", "trace_id",
-                                                  "mcp", "answer", "latency_ms", "tools")})
+                                                  "mcp", "answer", "latency_ms", "first_ms", "tools")})
             row["checks"] = evaluate(case, reply)
         except Exception as exc:
             row.update(error=type(exc).__name__, checks={"request": False})
@@ -160,6 +160,10 @@ def main():
                                  total=len(rows), timings=timings)
     else:
         report["summary"] = summary(report["rows"])
+    first = [row["first_ms"] for row in report["rows"]
+             if row.get("provider") == "agentarts" and row.get("first_ms") is not None]
+    if first:
+        report["summary"]["first_body"] = dict(n=len(first), median_ms=statistics.median(first))
     save()
     print(report["summary"], flush=True)
     if args.vision:

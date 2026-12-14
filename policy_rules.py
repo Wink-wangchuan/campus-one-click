@@ -26,9 +26,9 @@ policy_rules.py —— 政策规则引擎（"能算"这一层的核心）
 import json
 import os
 
-from config import DATA_DIR
+from config import SCHOOL_DIR
 
-POLICY_FILE = os.path.join(DATA_DIR, "policies.json")
+POLICY_FILE = os.path.join(SCHOOL_DIR, "policies.json")
 
 
 # ----------------------------------------------------------------------

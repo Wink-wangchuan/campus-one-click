@@ -78,6 +78,8 @@ def summary():
                           if s.get("name") == "大模型节点"), {})
             if attrs.get("provider") == "agentarts" and not attrs.get("degraded"):
                 times["agentarts"].append(row["total_ms"])
+                if attrs.get("first_ms") is not None:
+                    times["first"].append(attrs["first_ms"])
     latency = {}
     for provider, values in times.items():
         values.sort()

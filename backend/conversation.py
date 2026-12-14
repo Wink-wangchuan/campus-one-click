@@ -143,7 +143,7 @@ def begin(key):
     with _lock:
         _expire(_active, 300)
         if key:
-            _save(_active, key, events)
+            _save(_active, key, {"steps": events, "text": "", "first_ms": None})
 
     running = {}
 
@@ -163,7 +163,28 @@ def begin(key):
 def progress(key):
     with _lock:
         _expire(_active, 300)
-        return [dict(step) for step in _active.get(key, (None, []))[1]]
+        data = _active.get(key, (None, {}))[1]
+        return [dict(step) for step in data.get("steps", [])]
+
+
+def append(key, text):
+    with _lock:
+        if key not in _active:
+            return
+        start, data = _active[key]
+        if data["first_ms"] is None:
+            data["first_ms"] = round(1000 * (time.monotonic() - start))
+        data["text"] = (data["text"] + text)[:3200]
+
+
+def snapshot(key):
+    with _lock:
+        steps = progress(key)
+        data = _active.get(key, (None, {}))[1]
+        text = data.get("text", "")
+        # 只发布完整句子，避免拆分匿名替换词及展示半句政策金额。
+        boundary = max(text.rfind(mark) for mark in "。！？\n")
+        return {"steps": steps, "text": text[:boundary + 1], "first_ms": data.get("first_ms")}
 
 
 def finish(key):

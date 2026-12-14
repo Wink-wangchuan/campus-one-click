@@ -87,7 +87,7 @@ def get_db_kb() -> KnowledgeBase:
     """把数据库里的片段装载成 BM25 可检索的 KnowledgeBase（带缓存）。"""
     rows = db.query("SELECT k.chunk_id,k.doc_id,d.title,d.category,k.section,k.text"
                     " FROM kb_chunks k JOIN kb_docs d ON d.doc_id=k.doc_id ORDER BY k.seq")
-    key = (len(rows), rows[-1]["chunk_id"] if rows else "")
+    key = tuple((r["chunk_id"], r["title"], r["category"], r["section"], r["text"]) for r in rows)
     if _kb_cache["key"] == key and _kb_cache["kb"] is not None:
         return _kb_cache["kb"]
     kb = KnowledgeBase()
@@ -378,6 +378,9 @@ def list_traces(limit: int = 50) -> list:
         # 只返回路由摘要。旧记录没有 provider 时保留未知状态。
         spans = json.loads(r.pop("spans_json") or "[]")
         attrs = next((s.get("attrs") or {} for s in spans if s.get("name") in ("大模型节点", "指南直答", "资助标准核对")), {})
+        r["nodes"] = [{"name": s.get("name"), "ms": s.get("ms", 0)} for s in spans
+                      if s.get("name") and s["name"] != "子智能体处理"]
+        r["first_ms"] = attrs.get("first_ms")
         r["provider"] = attrs.get("provider", "" if attrs else "local")
         r["workflow"] = attrs.get("workflow", "")
         r["degraded"] = bool(attrs.get("degraded"))

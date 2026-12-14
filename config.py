@@ -23,7 +23,8 @@ VERSION = "1.0.0"
 # 项目根目录（本文件所在目录）；所有数据文件都放在它下面的 data/ 里
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(BASE_DIR, "data")
-KB_DIR = os.path.join(DATA_DIR, "kb")                 # 知识库语料目录（.md 文件）
+SCHOOL_DIR = os.getenv("CAMPUS_SCHOOL_DIR") or DATA_DIR
+KB_DIR = os.path.join(SCHOOL_DIR, "kb")                 # 知识库语料目录（.md 文件）
 TRACE_FILE = os.path.join(DATA_DIR, "traces.jsonl")   # 观测日志（每次问答一行 JSON）
 TICKET_FILE = os.path.join(DATA_DIR, "tickets.jsonl") # 工单记录（插件写入）
 EVAL_FILE = os.path.join(DATA_DIR, "eval_cases.json") # 评测集

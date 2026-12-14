@@ -23,13 +23,24 @@ const PERMISSIONS = {
   ]
 }
 
+const defaultPrefs = { applications: true, tickets: true, policies: false, stars: [] }
+const keyFor = user => 'campus-prefs:' + (user?.username || '')
+function preferences(user) {
+  try { return { ...defaultPrefs, ...JSON.parse(localStorage.getItem(keyFor(user)) || '{}') } }
+  catch { return { ...defaultPrefs } }
+}
+
 export const useUserStore = defineStore('user', {
   state: () => ({
+    transfer: null,
     recommendations: null,
+    preferences: preferences(getUser()),
+    presenting: sessionStorage.getItem('campus-present') === 'on',
     token: getToken(),
     user: getUser()
   }),
   getters: {
+    preferenceKey: state => keyFor(state.user),
     role: (state) => state.user?.role || '',
     name: (state) => state.user?.name || '',
     permissions: (state) => PERMISSIONS[state.user?.role] || [],
@@ -42,11 +53,22 @@ export const useUserStore = defineStore('user', {
     canHandle: (state) => (PERMISSIONS[state.user?.role] || []).includes('application:handle')
   },
   actions: {
+    setPreference(key, value) {
+      this.preferences = { ...this.preferences, [key]: value }
+      try { localStorage.setItem(this.preferenceKey, JSON.stringify(this.preferences)) } catch { /* 仅本次使用 */ }
+      window.dispatchEvent(new Event('campus-updated'))
+    },
+    togglePresentation() {
+      this.presenting = !this.presenting
+      sessionStorage.setItem('campus-present', this.presenting ? 'on' : 'off')
+    },
     async doLogin(username, password) {
       const data = await loginApi({ username, password })
+      this.transfer = null
       this.recommendations = null
       this.token = data.token
       this.user = data.user
+      this.preferences = preferences(data.user)
       setToken(data.token)
       setUser(data.user)
       return data
@@ -66,6 +88,7 @@ export const useUserStore = defineStore('user', {
       } catch {
         // 忽略：无状态令牌，本地清理才是关键
       }
+      this.transfer = null
       this.recommendations = null
       this.token = ''
       this.user = null

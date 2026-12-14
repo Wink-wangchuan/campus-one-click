@@ -72,8 +72,8 @@
         <div class="detail-block">
           <h4>需要材料</h4>
           <ul v-if="(current.materials || []).length">
-            <li v-for="mat in current.materials" :key="mat.label">
-              {{ mat.label }}
+            <li v-for="mat in current.materials" :key="(mat.award || '') + mat.label">
+              {{ mat.award ? mat.award + " · " : "" }}{{ mat.label }}
               <span v-if="mat.required" class="req">必传</span>
               <small>{{ mat.desc }}</small>
             </li>
@@ -100,7 +100,6 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
 import { listServices } from '@/api'
 import { labLink } from '@/utils/labwise'
 import { useUserStore } from '@/store/user'
@@ -163,7 +162,6 @@ function apply(item) {
 }
 
 function onSubmitted() {
-  ElMessage.success('可在“我的事项”查看审批进度')
   router.push('/applications')
 }
 

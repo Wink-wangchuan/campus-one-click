@@ -20,7 +20,10 @@
               <el-option v-for="name in topics" :key="name" :label="name" :value="name" />
             </el-select>
           </el-form-item>
-          <MaterialReview :key="reviewKey" :allowed="visible.map(f => f.key)" :expanded="route.query.review === '1'"
+          <div v-if="topic === topics[0]" class="policy-select">
+            <button type="button" v-for="name in ['奖学金','国家助学金','转专业','毕业']" :key="name" @click="topic = name">{{ name }}</button>
+          </div>
+          <MaterialReview :key="reviewKey" :current="form" :allowed="visible.map(f => f.key)" :expanded="route.query.review === '1'"
             @confirm="applyReview" />
           <el-form-item class="description" label="情况描述">
             <template #label>情况描述<span class="optional">选填</span></template>
@@ -28,6 +31,9 @@
               maxlength="300" resize="none" aria-label="情况描述"
               placeholder="例如，我大二，成绩前 8%，综测前 12%。" />
           </el-form-item>
+          <button v-if="topic === topics[0]" type="button" class="show-fields"
+            @click="expanded = !expanded">{{ expanded ? '收起条件' : '展开填写具体条件' }} · 也可以只输入描述</button>
+          <template v-if="topic !== topics[0] || expanded">
           <div class="condition-head">
             <h3>核对条件</h3>
             <span>不确定可留空，已填条件优先</span>
@@ -47,6 +53,7 @@
               </el-input>
             </el-form-item>
           </div>
+          </template>
           <el-button class="submit" native-type="submit" type="primary" size="large" :loading="loading">
             开始判定
           </el-button>
@@ -81,7 +88,7 @@
             <p v-for="line in item.unmet" :key="line" class="gap">{{ line }}</p>
             <div v-if="item.missing_fields.length" class="fill">
               请补充
-              <button v-for="key in item.missing_fields" :key="key" @click="inputs[key]?.focus()">
+              <button v-for="key in item.missing_fields" :key="key" @click="focusField(key)">
                 {{ labels[key] || key }} ↗
               </button>
             </div>
@@ -93,12 +100,15 @@
               <b>办理材料</b>
               <p>{{ item.materials.join('、') }}</p>
               <p>{{ item.deadline }}</p>
+              <el-button v-if="user.isStudent && topics.slice(2,5).includes(item.name)" type="primary" plain
+                size="small" @click="apply(item)">填写申请</el-button>
             </div>
             <small>依据 · {{ item.source }}</small>
           </article>
         </template>
       </section>
     </div>
+    <ApplyDialog v-model="applying" :service="service" :initial="prefill" @submitted="router.push('/applications')" />
   </div>
 </template>
 
@@ -108,18 +118,37 @@ import MaterialReview from '@/components/MaterialReview.vue'
 import { useUserStore } from '@/store/user'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { aiDecision } from '@/api'
+import ApplyDialog from '@/components/ApplyDialog.vue'
+import { listServices, aiDecision } from '@/api'
 
 const topics = ['按描述匹配', '奖学金', '国家奖学金', '国家励志奖学金', '国家助学金', '助学贷款', '资助', '转专业', '毕业', '全部项目']
 const route = useRoute()
 const user = useUserStore()
 const router = useRouter()
 const reviewKey = ref(0)
+const service = ref(null)
+const applying = ref(false)
+const prefill = ref({})
+const expanded = ref(false)
+async function focusField(key) {
+  expanded.value = true
+  await nextTick()
+  inputs[key]?.focus()
+}
+async function apply(item) {
+  try {
+    service.value = (await listServices()).find(s => s.name === '奖助学金申请')
+    if (!service.value) return ElMessage.info('该项目暂未开放')
+    prefill.value = { award: item.name }
+    applying.value = true
+  } catch { /* 已提示 */ }
+}
 function pin() {
   user.recommendations = result.value.recommendations
   router.push('/dashboard')
 }
 function applyReview(values) {
+  expanded.value = true
   for (const field of visible.value) {
     if (values[field.key] != null) form[field.key] = field.options ? values[field.key] : String(values[field.key])
   }
@@ -163,6 +192,11 @@ const loading = ref(false)
 const result = ref(null)
 const question = ref('')
 const form = reactive({})
+if (user.transfer?.profile) {
+  if (topics.includes(user.transfer.topic)) topic.value = user.transfer.topic
+  applyReview(user.transfer.profile)
+  user.transfer = null
+}
 const inputs = {}
 const output = ref()
 const errors = ref({})
@@ -174,6 +208,7 @@ watch([topic, question, form], () => {
 }, { flush: 'sync' })
 
 function clear() {
+  expanded.value = false
   reviewKey.value++
   question.value = ''
   fields.forEach(f => { form[f.key] = undefined })
@@ -229,6 +264,10 @@ async function run() {
 </script>
 
 <style scoped>
+.policy-select { display: flex; gap: 6px; margin: 0 0 14px; flex-wrap: wrap; justify-content: center; }
+.policy-select button, .show-fields { border: 1px solid #d6e4ff; background: #f7faff; border-radius: 20px; color: #275ab8; padding: 5px 10px; font-size: 13px; cursor: pointer; }
+.show-fields { width: 100%; margin-bottom: 14px; border: 0; padding: 10px; border-radius: 8px; }
+
 .pin { background: #f2f7ff; color: #284c8c; border-radius: 10px; padding: 14px; line-height: 1.6; font-size: 13px; }
 .decision { padding-bottom: 24px; }
 .columns { display: grid; grid-template-columns: minmax(360px, .95fr) minmax(0, 1.05fr); gap: 18px; align-items: start; }

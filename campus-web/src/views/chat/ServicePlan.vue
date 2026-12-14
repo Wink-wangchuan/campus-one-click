@@ -28,7 +28,7 @@ const props = defineProps({
 })
 const emit = defineEmits(['update:draft'])
 const prompts = { purpose: '这次办理的用途是什么？', copies: '需要几份？', language: '需要哪个语言版本？' }
-const materials = computed(() => (props.service.materials || []).filter(m => m.required).map(m => m.label))
+const materials = computed(() => (props.service.materials || []).filter(m => m.required && (!m.award || m.award === props.draft.award)).map(m => m.label))
 const fields = computed(() => ['在读证明', '成绩单打印'].includes(props.service.name)
   ? (props.service.fields || []).filter(f => (f.key === 'copies' && f.type === 'number') ||
     (['language', 'purpose'].includes(f.key) && f.type === 'select' && f.options?.length)) : [])

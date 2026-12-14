@@ -69,7 +69,7 @@ public class ServiceCatalogService {
         if (item == null || item.getActive() == null || item.getActive() != 1) {
             throw new BizException("事项不存在或已下线");
         }
-        return item;
+        return directory.apply(item);
     }
 
     public long count() {
@@ -77,11 +77,19 @@ public class ServiceCatalogService {
                 new LambdaQueryWrapper<ServiceItem>().eq(ServiceItem::getActive, 1));
     }
 
+    private final AwardChecklist awards;
+    private final CampusDirectory directory;
+
+    public List<Map<String, Object>> materials(ServiceItem item) {
+        return "奖助学金申请".equals(item.getName()) ? awards.materials() : readArray(item.getMaterialsJson());
+    }
+
     public ServiceItemVO toVO(ServiceItem item) {
+        directory.apply(item);
         return new ServiceItemVO(item.getCode(), item.getName(), item.getCategory(),
                 item.getDepartment(), item.getSummary(), item.getDescription(), item.getSla(),
                 splitKeywords(item.getKeywords()),
-                readArray(item.getFieldsJson()), readArray(item.getMaterialsJson()));
+                readArray(item.getFieldsJson()), materials(item));
     }
 
     private int score(ServiceItem item, String q) {

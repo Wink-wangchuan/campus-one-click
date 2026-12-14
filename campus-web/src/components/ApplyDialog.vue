@@ -4,9 +4,11 @@
     :title="service ? service.name : '发起事项'"
     width="min(640px, 94vw)"
     append-to-body
+    :close-on-click-modal="false"
+    :close-on-press-escape="!submitting"
+    :show-close="!submitting"
     destroy-on-close
     @update:model-value="(v) => emit('update:modelValue', v)"
-    @open="reset"
   >
     <div v-if="service" class="apply">
       <div class="apply-head">
@@ -20,13 +22,20 @@
         </div>
       </div>
 
-      <p v-if="initial && Object.keys(initial).length" class="draft-tip">已填入所选信息，请核对后再提交。可直接修改。</p>
+      <section v-if="previous" class="revision">
+        <strong>按退回意见补交 · {{ previous.appNo }}</strong>
+        <p>{{ previous.rejectReason }}</p>
+        <p>原附件可保留，点“替换照片”更新。提交后回到辅导员审批。</p>
+        <div>本次修改 · {{ changes.join('、') || '尚未修改' }}</div>
+      </section>
+      <p v-else-if="initial && Object.keys(initial).length" class="draft-tip">已填入所选信息，请核对后再提交。可直接修改。</p>
       <MaterialReview v-if="service.name === '奖助学金申请'" :allowed="['academic_year','level','award']"
-        :attachment="uploads['成绩单照片']?.file" @confirm="applyReview" />
-      <el-form ref="formRef" :model="form" label-position="top" class="apply-form">
+        :current="form" :attachment="transcript" @confirm="applyReview" />
+      <el-form ref="formRef" :disabled="submitting" :model="form" label-position="top" class="apply-form">
         <el-form-item
-          v-for="field in service.fields || []"
+          v-for="field in fields"
           :key="field.key"
+          :class="{ flagged: flagged(field.label) }"
           :label="field.label"
           :prop="field.key"
           :rules="field.required ? [{ required: true, message: `请填写${field.label}`, trigger: 'blur' }] : []"
@@ -74,24 +83,25 @@
         </el-form-item>
       </el-form>
 
-      <div v-if="(service.materials || []).length" class="materials">
+      <p v-if="isAward" class="draft-tip">{{ form.award ? '申请表由以上字段生成，不必另传。' : '选择申请项目后显示专属材料清单。' }}</p>
+      <div v-if="materials.length" class="materials">
         <div class="materials-title">
-          <strong>材料上传</strong>
+          <strong>材料 {{ selectedCount }}/{{ materials.length }}</strong>
           <span class="muted">点击提交时上传附件，不自动识别</span>
         </div>
         <div
-          v-for="mat in service.materials"
+          v-for="mat in materials"
           :key="mat.label"
-          class="material-row"
+          class="material-row" :class="{ flagged: flagged(mat.label) }"
         >
           <div class="material-info">
             <strong>{{ mat.label }}<em v-if="mat.required"> *</em></strong>
             <span>{{ mat.desc }}</span>
           </div>
           <div class="material-action">
-            <span v-if="uploads[mat.label]" class="tag green">已选择</span>
+            <span v-if="uploads[mat.label]" class="tag green">{{ uploads[mat.label].file ? "已选" : "已保留" }}</span>
             <span v-else class="tag gray">未选择</span>
-            <el-button size="small" :disabled="submitting" @click="pick(mat.label)">选择照片</el-button>
+            <el-button size="small" :disabled="submitting" @click="pick(mat.label)">{{ uploads[mat.label] ? '替换照片' : '选择照片' }}</el-button>
             <el-button
               v-if="uploads[mat.label]"
               size="small"
@@ -115,21 +125,27 @@
     </div>
 
     <template #footer>
-      <el-button @click="emit('update:modelValue', false)">取消</el-button>
-      <el-button type="primary" :loading="submitting" @click="submit">提交申请</el-button>
+      <p v-if="!previous" class="retention">草稿仅保存文字 7 天，可跨设备继续，照片需重新选择。</p>
+      <div class="submit-row">
+      <el-button v-if="!previous" :disabled="submitting" :loading="saving" @click="saveText">保存草稿</el-button>
+      <el-button :disabled="submitting" @click="emit('update:modelValue', false)">取消</el-button>
+      <el-button type="primary" :loading="submitting" :disabled="saving || (!!previous && !changes.length)" @click="submit">{{ previous ? '确认补交' : '提交申请' }}</el-button>
+      </div>
     </template>
   </el-dialog>
 </template>
 
 <script setup>
 import MaterialReview from './MaterialReview.vue'
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { aiUpload, createApplication } from '@/api'
+import { aiUpload, createApplication, resubmitApplication, saveDraft, deleteDraft } from '@/api'
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
   service: { type: Object, default: null },
+  previous: Object,
+  draft: Object,
   initial: { type: Object, default: null }
 })
 const emit = defineEmits(['update:modelValue', 'submitted'])
@@ -139,20 +155,62 @@ const form = ref({})
 const uploads = ref({})
 const submitting = ref(false)
 const inputs = {}
+const saving = ref(false)
+const revision = ref(null)
+const isAward = computed(() => props.service?.name === '奖助学金申请')
+const fields = computed(() => (props.service?.fields || []).filter(f =>
+  f.key !== 'level' || ['国家励志奖学金', '国家助学金'].includes(form.value.award)))
+const materials = computed(() => (props.service?.materials || []).filter(m => !m.award || m.award === form.value.award))
+const selectedCount = computed(() => materials.value.filter(m => uploads.value[m.label]).length)
+const transcript = computed(() => uploads.value[materials.value.find(m => m.kind === 'transcript')?.label]?.file)
+const changes = computed(() => {
+  if (!props.previous) return []
+  const changed = fields.value.filter(f => String(form.value[f.key] ?? '') !== String(props.previous.form?.[f.key] ?? '')).map(f => f.label)
+  for (const mat of materials.value) {
+    const entry = uploads.value[mat.label]
+    if (entry?.file || (!entry && props.previous.materials.some(m => m.label === mat.label))) changed.push(mat.label)
+  }
+  return changed
+})
+function flagged(label) {
+  const reason = props.previous?.rejectReason || ''
+  return reason.includes(label) || ['成绩单','证明','排名','获奖','学年','认定'].some(k => label.includes(k) && reason.includes(k))
+}
+watch(() => form.value.award, () => {
+  if (!isAward.value) return
+  const active = new Set(materials.value.map(m => m.label))
+  for (const label of Object.keys(uploads.value)) if (!active.has(label)) remove(label)
+  if (form.value.award === '国家奖学金') delete form.value.level
+})
+function snapshot() {
+  return Object.fromEntries(fields.value.filter(f => form.value[f.key] != null)
+    .map(f => [f.key, String(form.value[f.key])]))
+}
+async function saveText() {
+  if (saving.value || submitting.value) return
+  saving.value = true
+  try {
+    revision.value = await saveDraft({ serviceCode: props.service.code, form: snapshot(), revision: revision.value })
+    window.dispatchEvent(new Event('campus-updated'))
+    ElMessage.success('已保存，可从顶部消息与草稿箱继续填写')
+  } catch { /* 请求错误已提示 */ }
+  finally { saving.value = false }
+}
 
 function reset() {
-  form.value = { ...props.initial }
+  form.value = { ...props.initial, ...props.draft?.form, ...props.previous?.form }
+  revision.value = props.draft?.revision || null
   uploads.value = {}
+  for (const mat of props.previous?.materials || []) {
+    if (materials.value.some(m => m.label === mat.label)) uploads.value[mat.label] = { path: mat.imagePath }
+  }
   submitting.value = false
   if (formRef.value) formRef.value.clearValidate()
 }
 
-watch(
-  () => props.service,
-  () => {
-    if (props.modelValue) reset()
-  }
-)
+watch([() => props.modelValue, () => props.service], ([open]) => {
+  if (open) reset()
+}, { immediate: true })
 
 function setInputRef(label, el) {
   if (el) inputs[label] = el
@@ -170,6 +228,11 @@ function remove(label) {
 function onFile(label, event) {
   const file = event.target.files?.[0]
   if (!file) return
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+    event.target.value = ''
+    ElMessage.warning('正式附件请选择 JPG、PNG 或 WebP 照片')
+    return
+  }
   if (file.size > 8 * 1024 * 1024) {
     ElMessage.warning('照片请小于 8 MB')
     return
@@ -199,14 +262,13 @@ function toBase64(file) {
 
 async function submit() {
   if (!props.service || submitting.value) return
-  const fields = props.service.fields || []
-  for (const field of fields) {
+  for (const field of fields.value) {
     if (field.required && !String(form.value[field.key] ?? '').trim()) {
       ElMessage.warning(`请填写：${field.label}`)
       return
     }
   }
-  for (const mat of props.service.materials || []) {
+  for (const mat of materials.value) {
     if (mat.required && !uploads.value[mat.label]) {
       ElMessage.warning(`请选择材料：${mat.label}`)
       return
@@ -214,26 +276,27 @@ async function submit() {
   }
   submitting.value = true
   try {
-    const materials = []
+    const attachments = []
     const serviceCode = props.service.code
-    const snapshot = { ...form.value }
+    const data = snapshot()
     const files = uploads.value
-    for (const [label, entry] of Object.entries(files)) {
+    for (const { label } of materials.value) {
+      const entry = files[label]
+      if (!entry) continue
       if (!entry.path) {
         const res = await aiUpload({ purpose: 'material', data_b64: await toBase64(entry.file) })
         entry.path = res.image_path
       }
       if (uploads.value !== files || !props.modelValue) return
-      materials.push({ label, imagePath: entry.path })
+      attachments.push({ label, imagePath: entry.path })
     }
-    await createApplication({
-      serviceCode,
-      form: snapshot,
-      materials
-    })
-    ElMessage.success('事项已提交，等待辅导员审批')
+    const payload = { serviceCode, form: data, materials: attachments }
+    const result = props.previous ? await resubmitApplication(props.previous.appNo, payload) : await createApplication(payload)
+    if (revision.value) await deleteDraft({ serviceCode, revision: revision.value }).catch(() => {})
+    window.dispatchEvent(new Event('campus-updated'))
+    ElMessage.success(props.previous ? '已补交，等待重新审批' : '事项已提交，等待辅导员审批')
     emit('update:modelValue', false)
-    emit('submitted')
+    emit('submitted', result)
   } catch {
     // 拦截器已提示
   } finally {
@@ -243,6 +306,15 @@ async function submit() {
 </script>
 
 <style scoped>
+.revision, .flagged { background: #fff6e8; color: #8d4b0d; padding: 10px; border-radius: 10px; font-size: 13px; }
+.retention { text-align: left; color: #5a708d; font-size: 12px; line-height: 1.6; }
+.submit-row { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+.submit-row .el-button { margin: 0; }
+@media(max-width: 570px) {
+  .apply .material-row, .apply .materials-title { align-items: flex-start; flex-direction: column; gap: 6px; }
+  .submit-row .el-button { padding: 6px 9px; }
+}
+
 .draft-tip { background: #eef5ff; color: #285598; padding: 10px 12px; border-radius: 10px; font-size: 13px; }
 .apply-head {
   margin-bottom: 18px;

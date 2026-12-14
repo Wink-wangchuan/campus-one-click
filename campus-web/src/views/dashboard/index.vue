@@ -2,13 +2,18 @@
   <div class="page dashboard">
     <section class="welcome">
       <div class="welcome-copy">
-        <div class="greeting">{{ greeting }}，{{ user.name || role }}</div>
+        <div class="greeting">{{ greeting }}，{{ user.presenting ? '演示' + role : user.name || role }}</div>
         <h1>{{ heading }}</h1>
-        <p>{{ subtitle }}</p>
+        <form v-if="user.isStudent" class="quick-ask" @submit.prevent="start">
+          <input v-model="question" maxlength="500" aria-label="说出需求" placeholder="例如，我大二，可以申请国奖吗？" />
+          <button type="submit" aria-label="发送需求" :disabled="!question.trim()"><el-icon><Promotion /></el-icon>发送</button>
+        </form>
+        <p v-else>{{ subtitle }}</p>
         <div class="primary-links">
           <router-link class="primary" :to="primary.to">
             <el-icon><component :is="primary.icon" /></el-icon>{{ primary.title }}
           </router-link>
+          <router-link v-if="user.isStudent" to="/decision?topic=资助">奖助预审</router-link>
           <router-link to="/services">办事大厅<el-icon><ArrowRight /></el-icon></router-link>
         </div>
       </div>
@@ -26,6 +31,10 @@
       </router-link>
     </nav>
 
+    <div v-if="user.isStudent && stats?.by_status?.['已驳回']" class="todo">
+      <b>有 {{ stats.by_status['已驳回'] }} 件申请需查看退回意见</b>
+      <router-link :to="applications('已驳回')">修改并补交 →</router-link>
+    </div>
     <MyPolicies v-if="user.isStudent" class="surface" />
     <section class="surface shortcuts">
       <div class="section-title">
@@ -58,7 +67,7 @@
           <span class="file"><el-icon><Document /></el-icon></span>
           <span class="item-title">
             <strong>{{ item.serviceName }}</strong>
-            <small>{{ item.appNo }}<template v-if="!user.isStudent"> · {{ item.ownerName }}</template></small>
+            <small>{{ item.appNo }}<template v-if="!user.isStudent"> · {{ user.presenting ? '申请人' : item.ownerName }}</template></small>
           </span>
           <span class="date">{{ item.createdAt }}</span>
           <span class="tag" :class="statusClass(item.status)">{{ item.status }}</span>
@@ -83,6 +92,14 @@
 </template>
 
 <script setup>
+import { askCampus } from '@/utils/intent'
+import { useRouter } from 'vue-router'
+const router = useRouter()
+const question = ref('')
+function start() {
+  askCampus(user, router, question.value)
+  question.value = ''
+}
 import { computed, onMounted, ref } from 'vue'
 import MyPolicies from './MyPolicies.vue'
 import { getStats } from '@/api'
@@ -194,6 +211,13 @@ onMounted(load)
 </script>
 
 <style scoped>
+.quick-ask { width: min(100%, 465px); margin-top: 14px; box-shadow: 0 4px 20px #3561ab13; background: #fff; border: 1px solid #cddff8; border-radius: 14px; display: flex; padding: 5px; }
+.quick-ask:focus-within { outline: 2px solid #81b4ff; }
+.quick-ask input { flex: 1; width: 0; padding: 6px 10px; border: none; outline: none; font-size: 14px; background: transparent; }
+.quick-ask button { background: #2460de; padding: 10px 14px; color: white; display: flex; gap: 6px; align-items: center; border-radius: 10px; font-size: 13px; }
+.quick-ask button:disabled { background: #567fca; cursor: default; }
+.todo { display: flex; flex-wrap: wrap; gap: 8px; padding: 14px 18px; border: 1px solid #fae0aa; background: #fff8e8; color: #89531a; border-radius: 14px; font-size: 14px; justify-content: space-between; }
+
 .dashboard {
   container-type: inline-size;
   display: grid;

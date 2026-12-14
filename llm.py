@@ -351,6 +351,32 @@ def _answer_text(value, depth=0):
     return ""
 
 
+def _stream_agentarts(response, observer):
+    """完整保留协议供最终校验，只推送 message 的可见正文。"""
+    lines = []
+    event = ""
+    for raw in response:
+        line = raw.decode("utf-8", "replace")
+        lines.append(line)
+        if not line.strip():
+            event = ""
+        elif line.startswith("event:"):
+            event = line[6:].strip()
+        elif line.startswith("data:") and line[5:].strip() not in ("", "[DONE]"):
+            try:
+                obj = json.loads(line[5:])
+            except ValueError:
+                continue
+            if not isinstance(obj, dict) or obj.get("error_code") or obj.get("error"):
+                continue
+            data = obj.get("data", obj)
+            if obj.get("event", event) == "message":
+                text = data.get("text") if isinstance(data, dict) else data
+                if isinstance(text, str) and text.strip():
+                    observer(text)
+    return "".join(lines)
+
+
 def _parse_agentarts(raw, content_type):
     """返回本次调用的正文和可识别的子工作流，避免在单例上保存请求状态。"""
     body = raw.lstrip("\ufeff").strip()
@@ -443,7 +469,12 @@ class AgentArtsLLM:
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as resp:
                 content_type = resp.headers.get("Content-Type", "")
-                raw = resp.read().decode("utf-8", "replace")
+                from observability import answer_observer
+                observer = answer_observer.get()
+                if observer and "event-stream" in content_type.lower():
+                    raw = _stream_agentarts(resp, observer)
+                else:
+                    raw = resp.read().decode("utf-8", "replace")
         except urllib.error.HTTPError as e:
             # 401/403 多半是 Key 不对或没做入站认证；404 一般是运行时名或网关域名写错
             raise RuntimeError(f"AgentArts HTTP {e.code}") from e

@@ -12,14 +12,17 @@
         <div class="console-head">
           <span class="console-dot"></span>
           <span>办事意图识别</span>
-          <span class="console-tag">ONLINE</span>
+          <span class="console-tag">事项匹配 · 政策问答</span>
         </div>
 
         <div class="console-body">
           <div v-if="!history.length" class="welcome">
             <div class="welcome-icon"><el-icon><Compass /></el-icon></div>
             <h2>一句话，找到该办的事</h2>
-            <p>例如：“我要开在读证明”“下学期想换宿舍”“校园卡丢了怎么补办”</p>
+            <p>说明用途和份数，可直接带入申请表。咨询条件可接着追问。</p>
+            <div class="scenes">
+              <button v-for="[title, q] in scenes" :key="title" @click="useTip(q)">{{ title }}</button>
+            </div>
           </div>
 
           <div v-for="(turn, idx) in history" :key="idx" class="turn">
@@ -39,8 +42,8 @@
                     <span class="match-sum">{{ m.service.summary }}</span>
                   </div>
                   <div class="match-side">
-                    <span class="score">{{ m.score }}%</span>
-                    <el-button size="small" type="primary" @click="openApply(m.service)">
+
+                    <el-button size="small" type="primary" @click="openApply(m.service, turn.query)">
                       去办理
                     </el-button>
                   </div>
@@ -48,9 +51,11 @@
               </div>
             </div>
             <div v-else class="bubble bot">
-              没有直接匹配到事项，可以换个说法，或到
+              <el-button text type="primary" @click="askCampus(userStore, router, turn.query)">继续向校园助手咨询</el-button> 或到
               <span class="link" @click="router.push('/services')">办事大厅</span> 浏览全部事项。
             </div>
+            <el-button v-if="!turn.lab && turn.results.length" text type="primary"
+              @click="askCampus(userStore, router, turn.query)">带着这个问题继续咨询 →</el-button>
           </div>
         </div>
 
@@ -97,11 +102,12 @@
       </aside>
     </div>
 
-    <ApplyDialog v-model="applyVisible" :service="current" @submitted="onSubmitted" />
+    <ApplyDialog v-model="applyVisible" :service="current" :initial="initial" @submitted="onSubmitted" />
   </div>
 </template>
 
 <script setup>
+import { askCampus, formHints, isQuestion } from '@/utils/intent'
 import { computed, nextTick, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
@@ -121,6 +127,9 @@ const history = ref([])
 const applyVisible = ref(false)
 const current = ref(null)
 
+const initial = ref({})
+const scenes = [['实习证明', '我要开一份在读证明用于实习'], ['奖助资格', '我大二，能申请国家奖学金吗？'],
+  ['实验室预约', '我想预约机房'], ['宿舍调换', '我想换宿舍']]
 const tips = [
   '我要开在读证明，用于实习',
   '我想申请国家助学金',
@@ -147,7 +156,9 @@ async function submit() {
   loading.value = true
   try {
     const lab = routeLabRequest(q, history.value.at(-1)?.lab)
-    const results = lab ? [] : (await matchServices(q)) || []
+    if (!lab && isQuestion(q)) return askCampus(userStore, router, q)
+    const publicTopic = ['在读证明','成绩单','请假','销假','国家奖学金','奖学金','助学金','场地预约','宿舍调换','校园卡','档案'].find(t => q.includes(t))
+    const results = lab ? [] : (await matchServices(publicTopic || q)) || []
     history.value.push({ query: q, results, lab })
     query.value = ''
     await nextTick()
@@ -159,7 +170,8 @@ async function submit() {
   }
 }
 
-function openApply(service) {
+function openApply(service, text) {
+  initial.value = formHints(service, text)
   if (!isStudent.value) {
     ElMessage.info('当前身份可查看流程，办理请使用学生账号')
     return
@@ -169,12 +181,15 @@ function openApply(service) {
 }
 
 function onSubmitted() {
-  ElMessage.success('事项已提交，可在“我的事项”查看进度')
   router.push('/applications')
 }
 </script>
 
 <style scoped>
+.scenes { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin: 20px auto; width: min(100%, 360px); }
+.scenes button { border: 1px solid #d5e3fa; border-radius: 12px; background: #f3f8ff; color: #2053ae; padding: 13px 8px; font-weight: 600; cursor: pointer; }
+.scenes button:hover { border-color: #648eec; }
+
 .assistant-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(260px, 320px);
@@ -184,7 +199,7 @@ function onSubmitted() {
 .console {
   display: flex;
   flex-direction: column;
-  min-height: 560px;
+  min-height: min(560px, 68dvh);
   border-radius: 18px;
   border: 1px solid var(--line);
   background: rgba(255, 255, 255, 0.78);
@@ -212,8 +227,7 @@ function onSubmitted() {
 .console-tag {
   margin-left: auto;
   font-family: 'JetBrains Mono', Consolas, monospace;
-  font-size: 10px;
-  letter-spacing: 0.12em;
+  font-size: 12px;
   color: var(--success);
 }
 

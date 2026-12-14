@@ -57,7 +57,7 @@
           <div class="app-meta">
             <span class="mono">{{ item.appNo }}</span>
             <span>{{ item.category }}</span>
-            <span v-if="!isStudent">{{ item.ownerName }} · {{ item.ownerDept }}</span>
+            <span v-if="!isStudent">{{ userStore.presenting ? '申请人' : item.ownerName + ' · ' + item.ownerDept }}</span>
             <span>{{ item.createdAt }}</span>
           </div>
         </div>
@@ -86,6 +86,7 @@
           <span class="mono">{{ current.appNo }}</span>
         </div>
 
+        <p v-if="sla && ['待审批','办理中'].includes(current.status)" class="muted">参考办理时长 · {{ sla }}，具体进度以流转记录为准</p>
         <div class="progress">
           <div
             v-for="(step, idx) in stepDefs"
@@ -104,8 +105,8 @@
         </div>
 
         <div class="info-grid">
-          <div><span>申请人</span><strong>{{ current.ownerName }}</strong></div>
-          <div><span>院系</span><strong>{{ current.ownerDept || '—' }}</strong></div>
+          <div><span>申请人</span><strong>{{ userStore.presenting ? '已隐藏' : current.ownerName }}</strong></div>
+          <div><span>院系</span><strong>{{ userStore.presenting ? '已隐藏' : current.ownerDept || '—' }}</strong></div>
           <div><span>提交时间</span><strong>{{ current.createdAt }}</strong></div>
           <div><span>办结时间</span><strong>{{ current.completedAt || '—' }}</strong></div>
         </div>
@@ -120,7 +121,7 @@
           <div class="form-grid">
             <div v-for="(value, key) in current.form" :key="key" class="form-item">
               <span>{{ labelOf(current.serviceCode, key) }}</span>
-              <strong>{{ value || '—' }}</strong>
+              <strong>{{ userStore.presenting ? '内容已隐藏' : value || '—' }}</strong>
             </div>
           </div>
         </section>
@@ -162,7 +163,7 @@
                   <span>{{ log.createdAt }}</span>
                 </div>
                 <p v-if="log.note">{{ log.note }}</p>
-                <small>{{ log.operator }}</small>
+                <small>{{ userStore.presenting ? '已隐藏' : log.operator }}</small>
               </div>
             </div>
           </div>
@@ -182,6 +183,7 @@
       </div>
     </el-drawer>
 
+    <ApplyDialog v-if="editService" v-model="editing" :service="editService" :previous="current" @submitted="afterEdit" />
     <el-dialog v-model="actionVisible" :title="actionLabel(action)" width="min(420px, 94vw)" append-to-body>
       <p class="action-tip">{{ actionTip }}</p>
       <el-input
@@ -206,6 +208,7 @@
 </template>
 
 <script setup>
+import ApplyDialog from '@/components/ApplyDialog.vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
@@ -291,7 +294,7 @@ const stepIndex = computed(() => {
   if (status === '待审批') return 1
   if (status === '办理中') return 2
   if (status === '已完成') return 2
-  if (status === '已驳回') return current.value?.logs?.some(log => log.action === '办理退回') ? 2 : 1
+  if (status === '已驳回') return current.value?.logs?.at(-1)?.action === '办理退回' ? 2 : 1
   if (status === '已撤销') return 0
   return 0
 })
@@ -338,6 +341,7 @@ function statusClass(status) {
 function actionLabel(act) {
   return {
     approve: '审批通过',
+    resubmit: '修改并补交',
     reject: '驳回',
     complete: '办结',
     return: '退回',
@@ -392,7 +396,19 @@ async function openDetail(item) {
   }
 }
 
+const editing = ref(false)
+const editService = computed(() => services.value.find(s => s.code === current.value?.serviceCode))
+const sla = computed(() => editService.value?.sla)
+async function afterEdit(result) {
+  current.value = result
+  await load()
+}
 function openAction(act) {
+  if (act === 'resubmit') {
+    if (!editService.value) return ElMessage.warning('事项模板不可用，请联系办理部门')
+    editing.value = true
+    return
+  }
   action.value = act
   actionNote.value = ''
   actionVisible.value = true
@@ -411,6 +427,7 @@ async function doAction() {
       note: actionNote.value.trim()
     })
     current.value = updated
+    window.dispatchEvent(new Event("campus-updated"))
     actionVisible.value = false
     ElMessage.success('操作成功')
     await load()
@@ -431,6 +448,7 @@ function clearPreview() {
 onBeforeUnmount(clearPreview)
 
 async function preview(url) {
+  if (userStore.presenting) return ElMessage.info('匿名演示不展示原始附件')
   if (!url) return
   try {
     const res = await fetchUploadBlob(url)

@@ -1,0 +1,288 @@
+{
+  "P1": [
+    {
+      "version": "080367fcb7b5f5b3",
+      "recorded": "2026-12-15",
+      "note": "归档当前演示规则与指南，仅用于版本核对",
+      "rule": {
+        "id": "P1",
+        "name": "国家奖学金",
+        "amount": "本专科生每人每年 10000 元",
+        "category": "资助",
+        "conditions": [
+          {
+            "field": "grade",
+            "op": ">=",
+            "value": 2,
+            "desc": "二年级以上（含二年级）"
+          },
+          {
+            "field": "gpa_rank_pct",
+            "op": "<=",
+            "value": 10,
+            "desc": "学习成绩排名位于前 10%"
+          },
+          {
+            "field": "comprehensive_rank_pct",
+            "op": "<=",
+            "value": 10,
+            "desc": "综合考评排名位于前 10%"
+          },
+          {
+            "field": "failed_courses",
+            "op": "==",
+            "value": 0,
+            "desc": "无不及格课程"
+          },
+          {
+            "field": "discipline",
+            "op": "==",
+            "value": "无",
+            "desc": "无违纪记录"
+          }
+        ],
+        "materials": [
+          "国家奖学金申请表",
+          "加盖公章的学年成绩单",
+          "排名证明",
+          "获奖证书复印件",
+          "个人事迹材料"
+        ],
+        "deadline": "一般在每年 9 月集中申请，具体时间以当年通知为准",
+        "deadline_month": 9,
+        "exclusive_with": [
+          "P2"
+        ],
+        "source": "《奖助学金与困难认定指南》二、国家奖学金（本专科生奖励标准依据财教〔2024〕181号）"
+      },
+      "guide": "99bab40ff85649fa"
+    }
+  ],
+  "P2": [
+    {
+      "version": "678c675dc688b44d",
+      "recorded": "2026-12-15",
+      "note": "归档当前演示规则与指南，仅用于版本核对",
+      "rule": {
+        "id": "P2",
+        "name": "国家励志奖学金",
+        "amount": "本专科生每人每年 6000 元",
+        "category": "资助",
+        "conditions": [
+          {
+            "field": "grade",
+            "op": ">=",
+            "value": 2,
+            "desc": "二年级以上（含二年级）"
+          },
+          {
+            "field": "discipline",
+            "op": "==",
+            "value": "无",
+            "desc": "无违纪记录"
+          },
+          {
+            "field": "avg_score",
+            "op": ">=",
+            "value": 80,
+            "desc": "学年平均成绩不低于 80 分"
+          },
+          {
+            "field": "failed_courses",
+            "op": "==",
+            "value": 0,
+            "desc": "无不及格课程"
+          },
+          {
+            "field": "poverty_certified",
+            "op": "==",
+            "value": true,
+            "desc": "已通过家庭经济困难认定"
+          }
+        ],
+        "materials": [
+          "国家励志奖学金申请表",
+          "学年成绩单",
+          "困难认定结果",
+          "个人事迹材料"
+        ],
+        "deadline": "每年 9 月，与国家奖学金同步评审",
+        "deadline_month": 9,
+        "exclusive_with": [
+          "P1"
+        ],
+        "source": "《奖助学金与困难认定指南》三、国家励志奖学金（本专科生奖励标准依据财教〔2024〕181号）"
+      },
+      "guide": "99bab40ff85649fa"
+    }
+  ],
+  "P3": [
+    {
+      "version": "b68d6a179f0a3a4d",
+      "recorded": "2026-12-15",
+      "note": "归档当前演示规则与指南，仅用于版本核对",
+      "rule": {
+        "id": "P3",
+        "name": "国家助学金",
+        "amount": "本校专科国家助学金（学生提供的校内参考，每人每学期）：特困 2350 元、困难 1850 元、一般困难 1400 元。实际发放以学校当学期通知为准。全国参考：本专科生（含预科生，不含退役士兵学生）每人每年平均 3700 元，由高校在 2500—5000 元范围内确定，可分 2—3 档",
+        "category": "资助",
+        "conditions": [
+          {
+            "field": "poverty_certified",
+            "op": "==",
+            "value": true,
+            "desc": "已通过家庭经济困难认定"
+          },
+          {
+            "field": "discipline",
+            "op": "==",
+            "value": "无",
+            "desc": "在校表现良好（无违纪）"
+          }
+        ],
+        "materials": [
+          "申请表",
+          "家庭经济困难认定证明"
+        ],
+        "deadline": "一般在每年 9 月集中申请，具体时间以当年通知为准",
+        "deadline_month": 9,
+        "exclusive_with": [],
+        "source": "《奖助学金与困难认定指南》四、国家助学金（校内档次为学生提供的参考，国家标准见财教〔2024〕181号）"
+      },
+      "guide": "99bab40ff85649fa"
+    }
+  ],
+  "P4": [
+    {
+      "version": "0cf2cb3ccf0b4382",
+      "recorded": "2026-12-15",
+      "note": "归档当前演示规则与指南，仅用于版本核对",
+      "rule": {
+        "id": "P4",
+        "name": "生源地信用助学贷款",
+        "amount": "全日制普通本专科生每人每年最高 20000 元",
+        "category": "资助",
+        "conditions": [
+          {
+            "field": "poverty_certified",
+            "op": "==",
+            "value": true,
+            "desc": "家庭经济困难（在户籍所在地办理）"
+          }
+        ],
+        "materials": [
+          "录取通知书",
+          "身份证",
+          "户口簿",
+          "共同借款人（首次办理需一同前往）"
+        ],
+        "deadline": "每年暑期在户籍所在地县级学生资助管理中心办理",
+        "deadline_month": 7,
+        "exclusive_with": [],
+        "source": "《奖助学金与困难认定指南》八、生源地信用助学贷款（财教〔2024〕188号）"
+      },
+      "guide": "99bab40ff85649fa"
+    }
+  ],
+  "P5": [
+    {
+      "version": "0600e78fa75ccc95",
+      "recorded": "2026-12-15",
+      "note": "归档当前演示规则与指南，仅用于版本核对",
+      "rule": {
+        "id": "P5",
+        "name": "转专业资格",
+        "amount": "—",
+        "category": "办事",
+        "conditions": [
+          {
+            "field": "gpa",
+            "op": ">=",
+            "value": 2.5,
+            "desc": "第一学期平均学分绩点不低于 2.5"
+          },
+          {
+            "field": "discipline",
+            "op": "==",
+            "value": "无",
+            "desc": "无违纪记录"
+          },
+          {
+            "field": "failed_courses",
+            "op": "==",
+            "value": 0,
+            "desc": "无不及格课程"
+          },
+          {
+            "field": "transfer_exam",
+            "op": "==",
+            "value": true,
+            "desc": "通过转入学院考核"
+          },
+          {
+            "field": "transfer_quota",
+            "op": "==",
+            "value": true,
+            "desc": "转入专业有接收名额"
+          }
+        ],
+        "materials": [
+          "转专业申请表",
+          "成绩单"
+        ],
+        "deadline": "一般在第一学年结束前申请，具体时间以当年通知为准",
+        "deadline_month": 3,
+        "exclusive_with": [],
+        "source": "《学籍异动与毕业事务指南》五、转专业与转学"
+      },
+      "guide": "0e9e02ee70ec5a84"
+    }
+  ],
+  "P6": [
+    {
+      "version": "da334eaa241d98b7",
+      "recorded": "2026-12-15",
+      "note": "归档当前演示规则与指南，仅用于版本核对",
+      "rule": {
+        "id": "P6",
+        "name": "毕业资格审核",
+        "amount": "—",
+        "category": "办事",
+        "conditions": [
+          {
+            "field": "credits_ok",
+            "op": "==",
+            "value": true,
+            "desc": "修满专业人才培养方案规定学分"
+          },
+          {
+            "field": "failed_courses",
+            "op": "==",
+            "value": 0,
+            "desc": "无未通过课程"
+          },
+          {
+            "field": "defense_ok",
+            "op": "==",
+            "value": true,
+            "desc": "通过毕业设计（论文）答辩"
+          },
+          {
+            "field": "discipline",
+            "op": "==",
+            "value": "无",
+            "desc": "无未解除的纪律处分"
+          }
+        ],
+        "materials": [
+          "毕业资格审核表"
+        ],
+        "deadline": "第 6 学期第 12 周启动审核",
+        "deadline_month": 11,
+        "exclusive_with": [],
+        "source": "《学籍异动与毕业事务指南》七、毕业资格审核"
+      },
+      "guide": "0e9e02ee70ec5a84"
+    }
+  ]
+}

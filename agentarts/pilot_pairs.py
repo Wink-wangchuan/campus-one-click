@@ -48,6 +48,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("csv_file", type=Path)
     parser.add_argument("--limit", type=int, default=180)
+    parser.add_argument("--json-report", type=Path, help="写出不含个人记录的统计摘要")
     args = parser.parse_args()
     with args.csv_file.open(encoding="utf-8-sig", newline="") as file:
         reader = csv.reader(file)
@@ -57,4 +58,8 @@ if __name__ == "__main__":
             report = summarize(reader, args.limit)
         except ValueError as error:
             parser.error(str(error))
-    print(json.dumps(report, ensure_ascii=False, indent=2))
+    result = json.dumps(report, ensure_ascii=False, indent=2)
+    if args.json_report:
+        with args.json_report.open("x", encoding="utf-8") as output:
+            output.write(result)
+    print(result)

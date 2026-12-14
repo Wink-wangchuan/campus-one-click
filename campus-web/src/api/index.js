@@ -79,3 +79,9 @@ export const clearChat = (id) => request.post('/ai/chat/reset', { conversation_i
 export const reviewMaterial = (data, signal) =>
   request.post('/ai/upload', { ...data, preview_only: true, purpose: 'material' }, { signal, timeout: 115000 })
 export const runRegression = () => request.post('/ai/eval', { suite: 'regression' })
+
+export const resubmitApplication = (id, data) => request.post('/applications/' + encodeURIComponent(id) + '/resubmit', data)
+export const saveDraft = data => request.post('/drafts', data)
+export const listDrafts = () => request.get('/drafts')
+export const deleteDraft = data => request.post('/drafts/remove', data)
+export const chatConditions = data => request.post('/ai/chat/conditions', data)

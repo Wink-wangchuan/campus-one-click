@@ -23,6 +23,9 @@
               <el-icon><component :is="icon" /></el-icon>
               <span><strong>{{ title }}</strong>{{ text }}</span>
             </button>
+            <button class="suggestion" @click="send('在读证明多久能开出来？请假三天谁批？')">
+              <el-icon><Connection /></el-icon><span><strong>跨部门咨询</strong>开证明要多久，三天假谁来批？</span>
+            </button>
             <button class="suggestion lab-shortcut" @click="send('我想预约机房')">
               <el-icon><Monitor /></el-icon>
               实验室机房预约 · LabWise ↗
@@ -34,6 +37,7 @@
           <span v-if="msg.role === 'bot'" class="bot-avatar"><el-icon><ChatDotRound /></el-icon></span>
           <div class="msg-body">
             <LabWiseEntry v-if="msg.lab" :direct="msg.lab === 'open'" />
+            <div v-if="msg.part" class="part">{{ msg.part }}</div>
             <div v-if="msg.origin" class="origin">
               <strong>{{ msg.origin }}</strong>
               <span v-if="msg.agent">{{ msg.agent }}</span>
@@ -41,8 +45,10 @@
               <span v-if="msg.time">{{ msg.time }}</span>
             </div>
             <div v-if="msg.continued" class="context">沿用上文 · {{ msg.continued }}</div>
-            <ProcessSteps :steps="msg.steps" />
-            <div v-if="msg.text" class="bubble">{{ msg.text }}</div>
+            <ProcessSteps :steps="msg.steps" :first="msg.first" :trace="msg.trace" :department="msg.department" />
+            <PolicyAnswer v-if="msg.decision?.details" :result="msg.decision" :can-apply="!!awardService"
+              @apply="award => openApply(awardService, { award })" />
+            <div v-else-if="msg.text" class="bubble">{{ msg.text }}</div>
             <div v-if="msg.degraded" class="notice">本次未能取得 AgentArts 回答，已改用本地指南。再次提问时请写明事项。</div>
             <details v-if="msg.refs?.length" class="refs" @toggle="scrollIfLast(idx)">
               <summary>查阅依据 · {{ msg.refs.length }} 个小节</summary>
@@ -63,15 +69,22 @@
               <el-button v-if="msg.service" type="primary" plain size="small" @click="openApply(msg.service, msg.draft)">
                 办理{{ msg.service.name }}<el-icon><ArrowRight /></el-icon>
               </el-button>
-              <router-link v-if="msg.link" :to="msg.link[0]">{{ msg.link[1] }} →</router-link>
+              <el-button v-if="msg.handoff && idx === messages.length - 1 && user.isStudent" size="small"
+                type="primary" plain @click="continueDecision(msg)">带入已填条件核对</el-button>
+              <router-link v-else-if="msg.link" :to="msg.link[0]">{{ msg.link[1] }} →</router-link>
             </div>
             <AnswerFeedback v-if="msg.feedback" :feedback="msg.feedback" />
           </div>
+        </div>
+        <div v-if="loading && group.length" class="preview">
+          <b>已拆为 {{ group.length }} 个问题，分别查询</b>
+          <p v-for="task in group" :key="task.text">{{ task.name }} · {{ task.status }}</p>
         </div>
         <div v-if="loading && preview" class="preview">
           <b>先看校内指南</b> · {{ preview.title }} · {{ preview.section }}
           <p>{{ preview.text }}</p>
         </div>
+        <div v-if="loading && partial" class="preview stream"><b>AgentArts 正在回答 · 请以最终结果为准</b><p>{{ partial }}</p></div>
         <ProcessSteps v-if="loading" :steps="liveSteps" live />
         <div v-if="loading" class="msg bot pending">
           <span class="bot-avatar"><el-icon><ChatDotRound /></el-icon></span>
@@ -101,6 +114,9 @@
 <script setup>
 import { nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import PolicyAnswer from './PolicyAnswer.vue'
+import { formHints } from '@/utils/intent'
+import { chatConditions } from '@/api'
 import ProcessSteps from './ProcessSteps.vue'
 import { chatProgress, clearChat, aiChat, health, listServices, kbSearch } from '@/api'
 import { useUserStore } from '@/store/user'
@@ -124,7 +140,17 @@ const inputRef = ref()
 const elapsed = ref(0)
 const current = ref(null)
 const applyVisible = ref(false)
+const partial = ref('')
+const awardService = ref(null)
 let catalog = []
+async function continueDecision(msg) {
+  try {
+    const result = await chatConditions({ conversation_id: conversationId, handoff: msg.handoff })
+    if (messages.value.at(-1) !== msg) return
+    user.transfer = result
+    router.push('/decision')
+  } catch { /* 过期时提示重新核对 */ }
+}
 let active
 let timer
 let conversationId = newId()
@@ -161,7 +187,7 @@ function nextStep(res, q) {
         if (plan.status === 'matched' && service) {
           const link = ['奖学金', '资助'].includes(plan.policy)
             ? [{ path: '/decision', query: { topic: plan.policy } }, '先核对资格'] : null
-          return { service, plan, link, draft: {} }
+          return { service, plan, link, draft: formHints(service, q) }
         }
         if (plan.status === 'clarify') {
           const choices = catalog.filter(s => plan.choices.includes(s.name))
@@ -171,7 +197,7 @@ function nextStep(res, q) {
       }
       const matches = catalog.filter(s => q.includes(s.name) ||
         s.keywords?.some(k => q.includes(k) && (k.length >= 3 || ['请假', '销假', '奖助'].includes(k))))
-      if (matches.length === 1) return { service: matches[0] }
+      if (matches.length === 1) return { service: matches[0], draft: formHints(matches[0], q) }
     }
   }
   return { link: ['/knowledge', '查看办事指南'] }
@@ -184,11 +210,12 @@ function formatAnswer(res, q) {
   const text = (res.answer_body || res.answer).replace(/\*\*([^*\n]+)\*\*/g, '$1')
   return {
     department: ({ jiaowuzhushou: '教务助手', xuegongzhushou: '学工助手', houqinzhushou: '后勤助手' })[res.workflow],
+    first: res.first_ms, trace: res.trace_id, decision: res.decision, handoff: res.handoff,
     steps: res.steps, continued: res.continued, topic: res.topic,
     role: 'bot', text, refs, origin: origins[res.provider] || '校园问答',
     agent: res.agent === 'AgentArts' ? '' : res.agent,
     time: res.latency_ms > 0 ? (res.latency_ms < 100 ? '少于 0.1 秒' : (res.latency_ms / 1000).toFixed(1) + ' 秒') : '',
-    expand: res.provider === 'faq' ? q : null,
+    expand: res.provider === 'faq' ? (res.continued ? "关于" + res.continued + "，" + q : q) : null,
     feedback: res.feedback ? { ...res.feedback, trace_id: res.trace_id } : null,
     degraded: res.degraded, ...nextStep(res, q)
   }
@@ -220,8 +247,12 @@ function resetContext() {
 async function poll(id, request) {
   if (active !== request) return
   try {
-    const { steps } = await chatProgress(id, request.signal)
+    const { steps, text } = await chatProgress(id, request.signal)
     if (active !== request) return
+    if (text && text !== partial.value) {
+      partial.value = text
+      scrollBottom()
+    }
     if (steps?.length) {
       const added = steps.length !== liveSteps.value.length
       liveSteps.value = steps
@@ -256,6 +287,7 @@ function newChat() {
 }
 
 // 只发送公开事项词，避免用户原话和个人信息进入检索 URL。
+const previews = new Map()
 const topics = ['在读证明', '成绩单', '场地预约', '宿舍调换', '图书馆', '校园卡', '请假',
   '国家励志奖学金', '国家奖学金', '国家助学金', '助学贷款']
 async function previewGuide(q, request) {
@@ -263,7 +295,9 @@ async function previewGuide(q, request) {
   if (matches.length !== 1) return
   const topic = matches[0]
   try {
-    const result = await kbSearch({ q: topic, k: 5 })
+    const cached = previews.get(topic)
+    const result = cached && cached.until > Date.now() ? cached.value : await kbSearch({ q: topic, k: 5 })
+    if (cached?.value !== result) previews.set(topic, { value: result, until: Date.now() + 60000 })
     if (request !== active || request.signal.aborted) return
     const chunk = result.chunks?.find(c => c.section.includes(topic) && c.text.includes(topic))
     if (!chunk) return
@@ -275,6 +309,43 @@ async function previewGuide(q, request) {
     preview.value = { title: chunk.title, section: chunk.section, text: sentence.trim() }
     scrollBottom()
   } catch { /* 预览不可用时保留正常问答 */ }
+}
+
+const group = ref([])
+const departments = [
+  ['教务', /在读证明|成绩单|缓考|复学|休学/],
+  ['学工', /助学金|奖学金|助学贷款|请假|销假/],
+  ['后勤', /场地预约|宿舍调换|换宿舍|教室预约/]
+]
+function splitQuestions(q) {
+  if (/能申请|符合|比较|同时获得|综测|排名|挂科|报修|工单|机房/.test(q)) return []
+  const parts = q.split(/[？?；;。\n]+|另外|以及|还有/).map(text => text.replace(/^[，,\s]+|[，,\s]+$/g,'')).filter(Boolean)
+  if (parts.length < 2 || parts.length > 3) return []
+  const tasks = []
+  for (const text of parts) {
+    const match = departments.filter(([,re]) => re.test(text))
+    if (match.length !== 1 || text.length < 5) return []
+    tasks.push({ name: match[0][0], text, status: '查询中' })
+  }
+  return new Set(tasks.map(t => t.name)).size === tasks.length ? tasks : []
+}
+
+async function collaborate(tasks, request) {
+  resetContext()
+  group.value = tasks
+  const replies = await Promise.all(group.value.map(async task => {
+    try {
+      const response = await aiChat({ question: task.text, mode: 'auto', request_id: newId(),
+        no_ticket: true, conversation_id: newId() }, request.signal)
+      const answer = formatAnswer(response, task.text)
+      task.status = '已返回'
+      return { ...answer, part: task.name + ' · ' + task.text }
+    } catch {
+      task.status = '待重试'
+      return { role: 'bot', part: task.name, retry: task.text, text: '本项未取得答复，可以单独重试。' }
+    }
+  }))
+  if (!request.signal.aborted) messages.value.push(...replies)
 }
 
 async function send(preset, mode = 'auto') {
@@ -296,6 +367,7 @@ async function send(preset, mode = 'auto') {
   timer = setInterval(() => { elapsed.value = Math.floor((Date.now() - started) / 1000) }, 1000)
   const request = new AbortController()
   active = request
+  group.value = []
   preview.value = null
   const previewTimer = setTimeout(() => {
     if (active === request) previewGuide(q, request)
@@ -303,6 +375,13 @@ async function send(preset, mode = 'auto') {
   scrollBottom()
   try {
     liveSteps.value = []
+    partial.value = ''
+    const tasks = mode === 'auto' ? splitQuestions(q) : []
+    if (tasks.length) {
+      clearTimeout(previewTimer)
+      await collaborate(tasks, request)
+      return
+    }
     const id = newId()
     pollTimer = setTimeout(() => poll(id, request), 450)
     const res = await aiChat({ question: q, mode, conversation_id: conversationId,
@@ -335,13 +414,26 @@ onUnmounted(() => {
   if (messages.value.length) resetContext()
 })
 onMounted(() => {
-  if (user.isStudent) listServices().then(list => { catalog = list || [] }).catch(() => {})
+  const q = user.transfer?.question
+  user.transfer = null
+  const ready = user.isStudent ? listServices().then(list => {
+    catalog = list || []
+    awardService.value = catalog.find(s => s.name === '奖助学金申请')
+  }).catch(() => {}) : Promise.resolve()
+  if (q) {
+    question.value = q
+    ready.then(() => {
+      if (listRef.value && !messages.value.length && question.value === q) send()
+    })
+  }
   health().then(data => { if (aiUp.value === null) aiUp.value = !!data?.ai?.up })
     .catch(() => { if (aiUp.value === null) aiUp.value = false })
 })
 </script>
 
 <style scoped>
+.part { color: #264a8e; font-size: 14px; font-weight: 600; padding: 8px 0; }
+
 .context { font-size: 12px; color: #52688a; }
 .hint { padding: 6px 16px; text-align: center; }
 .chat-shell {
@@ -612,7 +704,7 @@ onMounted(() => {
   .page-head { gap: 8px; align-items: center; margin-bottom: 12px; }
   .connection { font-size: 11px; }
   .actions { gap: 6px; }
-  .chat-shell { height: calc(100dvh - 150px); }
+  .chat-shell { height: calc(100dvh - 210px - env(safe-area-inset-bottom)); }
   .chat-list { padding: 14px 12px; }
   .suggestions { grid-template-columns: 1fr; gap: 7px; }
   .suggestion { align-items: center; padding: 8px 10px; }

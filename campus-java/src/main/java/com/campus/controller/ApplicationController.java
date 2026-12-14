@@ -45,6 +45,11 @@ public class ApplicationController {
         return Result.success(applicationService.get(appNo, SecurityUtils.current()));
     }
 
+    @PostMapping("/{appNo}/resubmit")
+    public Result<ApplicationVO> resubmit(@PathVariable String appNo, @Valid @RequestBody ApplicationCreateDTO dto) {
+        return Result.success(applicationService.resubmit(appNo, SecurityUtils.current(), dto));
+    }
+
     @PostMapping("/{appNo}/action")
     public Result<ApplicationVO> action(@PathVariable String appNo,
                                         @Valid @RequestBody ApplicationActionDTO dto) {

@@ -8,7 +8,11 @@
     </div>
 
     <div class="profile-grid" :style="{ '--role-accent': access.accent }">
-      <section class="card profile-card">
+      <section v-if="userStore.presenting" class="card">
+        <h2>匿名演示</h2><p>已隐藏账户资料和头像。</p>
+        <el-button @click="userStore.togglePresentation()">退出匿名演示</el-button>
+      </section>
+      <section v-else class="card profile-card">
         <div class="avatar-box">
           <img v-if="profile.avatar" :src="profile.avatar" class="avatar-xl avatar-img" alt="头像" />
           <div v-else class="avatar-xl">{{ initial }}</div>
@@ -53,6 +57,21 @@
       </section>
 
       <div class="profile-main">
+        <section v-if="userStore.isStudent" class="card">
+          <div class="card-title"><h2>我的办事档案</h2>
+            <el-button @click="openDrafts">草稿箱</el-button>
+          </div>
+          <router-link to="/applications">查看申请和流转记录 →</router-link>
+          <p>收藏的指南</p>
+          <router-link v-for="title in userStore.preferences.stars" :key="title" class="module-chip"
+            :to="{ path: '/knowledge', query: { guide: title } }">{{ title }}</router-link>
+          <router-link v-if="!userStore.preferences.stars.length" to="/knowledge">去办事指南收藏常用事项 →</router-link>
+          <h3>本站消息偏好</h3>
+          <p v-for="[key,label] in preferenceLabels" :key="key">
+            <el-switch :model-value="userStore.preferences[key]" @change="v => userStore.setPreference(key,v)" /> {{ label }}
+          </p>
+          <small>收藏、偏好和已读状态仅保存在当前浏览器。仅提醒已核实日期的政策。</small>
+        </section>
         <section class="card">
           <div class="card-title">
             <h2>我的角色与权限</h2>
@@ -112,6 +131,8 @@
 </template>
 
 <script setup>
+const openDrafts = () => window.dispatchEvent(new Event('campus-drafts'))
+const preferenceLabels = [['applications','申请进度'],['tickets','报修进度'],['policies','政策截止提醒']]
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
