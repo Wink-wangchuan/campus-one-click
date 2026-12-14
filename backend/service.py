@@ -306,6 +306,8 @@ def resolve_upload(body, user):
                                                             upload_filename(path)), owner_id=owner_id)
     if not upload:
         raise RequestError("找不到本账号上传的照片，请重新上传", 404)
+    if (upload.get("vision") or {}).get("backend") == "material":
+        raise RequestError("申请附件不能用于报修，请单独选择故障照片")
     path = os.path.realpath(upload["stored_path"])
     if os.path.dirname(path) != os.path.realpath(UPLOAD_DIR) or not os.path.isfile(path):
         raise RequestError("照片文件已失效，请重新上传", 404)
@@ -392,6 +394,9 @@ def api_decision(body: dict) -> dict:
     outcome = decide(question, profile, keyword=read_text(body, "keyword", 100))
     merged = outcome.pop("profile")
     outcome["decision_id"] = store.save_decision(merged, decision_record(outcome), len(outcome["answer"]))
+    if merged:
+        from backend.recommendations import summarize
+        outcome["recommendations"] = summarize(outcome)
     outcome["profile_used"] = {k: "*" for k in merged}
     outcome["留痕"] = "已保存判定记录，未保存原始问题"
     return outcome
@@ -456,11 +461,48 @@ def api_chat(body: dict, user: dict = None) -> dict:
               "description": read_text(body, "description", 1500),
               "vision": upload["vision"] if upload else None,
               "request_id": f"photo:{upload['id']}" if upload else None}
-    resp = get_router().answer(question, contact=read_text(body, "contact", 100),
-                               image_path=image_path, profile=profile, repair=repair,
-                               no_ticket=bool(body.get("no_ticket")),
-                               session_id=_chat_session(body, user),
-                               fast=body.get("mode") == "auto" and not profile and not image_path)
+    from backend import conversation
+    from observability import span_observer
+    session = _chat_session(body, user)
+    remember = bool(session and body.get("remember") is True and not image_path)
+    context, reused = {}, ""
+    cloud_session = session
+    if remember:
+        turn, previous = conversation.start_turn(session)
+        question, profile, context, reused = conversation.resolve(
+            question, profile, previous, fast=body.get("mode") == "auto")
+        cloud_session = previous.get("cloud") if reused else None
+        cloud_session = cloud_session or "campus-" + uuid.uuid4().hex
+        context["cloud"] = cloud_session
+        repair["local_decision"] = True
+    req_id = read_text(body, "request_id", 64)
+    key = (user["user_id"], req_id) if user and req_id else None
+    steps, observe = conversation.begin(key)
+    token = span_observer.set(observe)
+    try:
+        resp = get_router().answer(question, contact=read_text(body, "contact", 100),
+                                   image_path=image_path, profile=profile, repair=repair,
+                                   no_ticket=bool(body.get("no_ticket")),
+                                   session_id=cloud_session,
+                                   fast=body.get("mode") == "auto" and not profile and not image_path)
+    finally:
+        span_observer.reset(token)
+        conversation.finish(key)
+    resp["steps"] = steps
+    if remember:
+        # 新版聊天组件只展示白名单步骤，无需返回内部检索上下文和节点属性。
+        resp.pop("context", None)
+        resp.pop("spans", None)
+        for step in steps:
+            if (step["label"] == "匹配办理清单" and (resp.get("mcp") or {}).get("status") == "unavailable"
+                    or step["label"] == "生成回答" and resp.get("degraded")):
+                step["status"] = "fallback"
+        if resp.get("branch") in ("knowledge", "faq", "aid_amount", "decision") and not resp.get("degraded"):
+            conversation.save(session, context, turn)
+            resp["topic"] = context.get("topic", "")
+            resp["continued"] = reused
+        else:
+            conversation.save(session, {}, turn)
 
     # 观测落库（服务重启后 /api/metrics 仍然算得出来）
     tr = resp.pop("trace_record", None)
@@ -487,6 +529,12 @@ def api_eval(body: dict) -> dict:
     为什么要入库：评估结果要能对比（这次改完通过率是涨了还是掉了），
     只打印在终端里的评估报告过两天就找不到了。
     """
+    if body.get("suite") == "regression":
+        from backend.regression import run
+        report = run()
+        report["运行时间"] = store.now()
+        report["run_id"] = store.save_eval_run(report)
+        return report
     from evaluation import EvalCase, EVALUATORS
     cases_raw = db.query("SELECT payload_json FROM eval_cases ORDER BY case_id")
     if not cases_raw:
@@ -552,6 +600,13 @@ def api_upload(body: dict, user: dict) -> dict:
         ext = ".webp"
     else:
         raise RequestError("请选择有效的 JPG、PNG 或 WebP 照片", 415)
+    material = body.get("purpose") == "material"
+    if "material_kind" in body or (material and body.get("preview_only") is True):
+        from backend import materials
+        kind = read_text(body, "material_kind", 32, required=True)
+        if kind not in materials.KINDS or body.get("preview_only") is not True:
+            raise RequestError("请选择有效的预审材料类型")
+        return {"ok": True, "preview_only": True, "review": materials.review(kind, encoded, ext)}
     from vision_plugin import analyze_fault_image
     if body.get("preview_only") is True:
         # 识别体验不写附件表，不传文件名和表单提示，也不生成可建单的上传编号。
@@ -567,7 +622,8 @@ def api_upload(body: dict, user: dict) -> dict:
     try:
         with file as f:
             f.write(data)
-        vision = analyze_fault_image(path, f"{hint} {name}")
+        vision = ({"backend": "material", "need_confirm": True} if material
+                  else analyze_fault_image(path, f"{hint} {name}"))
         upload_id = store.record_upload(name, path, len(data), hashlib.sha256(data).hexdigest(),
                                         owner_id=user["user_id"], vision=vision)
     except Exception:
@@ -977,6 +1033,10 @@ class Handler(BaseHTTPRequestHandler):
             if m:
                 t = store.get_ticket(m.group(1).upper(), owner_id=ticket_scope(user))
                 return self._json(ticket_response(t, user) if t else {"error": "工单不存在"}, 200 if t else 404)
+            if path == "/api/chat/progress":
+                from backend.conversation import progress
+                req_id = read_text(params, "request_id", 64, required=True)
+                return self._json({"steps": progress((user["user_id"], req_id))})
             if path == "/api/pilot":
                 return self._json(pilot.summary())
             if path == "/api/traces":
@@ -1062,6 +1122,10 @@ class Handler(BaseHTTPRequestHandler):
                                                    read_text(body, "receipt", 64, required=True), outcome))
                 except PermissionError:
                     raise RequestError("反馈凭据已失效，请重新提问", 403)
+            if path == "/api/chat/reset":
+                from backend.conversation import save
+                save(_chat_session(body, user), {})
+                return self._json({"ok": True})
             if path == "/api/chat":
                 result = api_chat(body, user)
                 return self._json(result, 400 if result.get("error") else 200)

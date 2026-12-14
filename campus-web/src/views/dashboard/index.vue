@@ -26,6 +26,7 @@
       </router-link>
     </nav>
 
+    <MyPolicies v-if="user.isStudent" class="surface" />
     <section class="surface shortcuts">
       <div class="section-title">
         <h2>常用服务</h2>
@@ -83,6 +84,7 @@
 
 <script setup>
 import { computed, onMounted, ref } from 'vue'
+import MyPolicies from './MyPolicies.vue'
 import { getStats } from '@/api'
 import { useUserStore } from '@/store/user'
 import { ROLE_ACCESS } from '@/constants/access'

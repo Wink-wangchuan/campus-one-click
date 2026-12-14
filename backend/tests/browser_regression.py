@@ -59,7 +59,11 @@ def main():
     import llm
 
     llm.OPENAI_API_KEY = ""
-    from backend import service, db, seed
+    from backend import service, db, seed, materials
+
+    materials.VISION_BASE_URL = "http://127.0.0.1/v1"
+    materials.VISION_MODEL = "fixture"
+    materials._infer = lambda *args: dict(kind="transcript", readable=True, avg_score=86, grade=2)
 
     db.init_db()
     seed.seed_kb()
@@ -124,7 +128,18 @@ def main():
                 sign_in("student")
                 ask("等待，场地预约需要提前多久提交？")
                 expect(page.locator(".preview")).to_contain_text("提前 1 天")
+                expect(page.locator(".steps .running")).to_contain_text("生成回答")
                 page.locator(".origin").wait_for()
+                page.locator(".steps summary").click()
+                expect(page.locator(".steps")).to_contain_text("检索校内指南")
+                page.get_by_text("新对话").click()
+                ask("我大二，成绩前8%，能申请国家奖学金吗？")
+                expect(page.locator(".bot .bubble").last).to_contain_text("综合")
+                ask("综测前9%，没有挂科，无违纪")
+                expect(page.locator(".bot .bubble").last).to_contain_text("初步符合")
+                expect(page.locator(".bot .context").last).to_contain_text("国家奖学金")
+                ask("更正，综测前12%")
+                expect(page.locator(".bot .bubble").last).to_contain_text("暂不符合")
                 expect(page.locator(".preview")).to_have_count(0)
                 page.get_by_text("新对话").click()
                 page.locator(".suggestion").first.click()
@@ -243,6 +258,22 @@ def main():
                 run()
                 expect(page.locator("article")).to_have_count(1)
                 expect(page.locator("article")).to_contain_text("初步符合")
+                page.locator(".pin button").click()
+                expect(page.locator(".policies")).to_contain_text("初步符合")
+                page.locator(".policies").get_by_text("填写申请").click()
+                expect(page.locator(".apply .el-select").first).to_contain_text("国家奖学金")
+                page.keyboard.press("Escape")
+                page.get_by_text("移除推荐").click()
+                expect(page.locator(".policies")).not_to_contain_text("初步符合")
+                page.locator(".policies").get_by_text("材料预审").click()
+                photo = bytes.fromhex("89504e470d0a1a0a0000000d49484452") + bytes(45)
+                page.locator(".review input[type=file]").set_input_files(
+                    {"name": "sample.png", "mimeType": "image/png", "buffer": photo})
+                score = page.locator('input[aria-label="学年平均成绩"]')
+                page.locator(".review label").filter(has_text="学年平均成绩").locator("input").check()
+                expect(score).to_have_value("")
+                page.locator(".review").get_by_text("确认填入 1 项").click()
+                expect(score).to_have_value("86")
                 page.goto(url + "/decision?topic=全部项目")
                 page.locator(".decision textarea").fill("国家奖学金")
                 run()
@@ -320,9 +351,12 @@ def main():
                 page.goto(url + "/admin/ops")
                 expect(page.locator(".pilot")).to_contain_text("师生试用反馈")
                 expect(page.locator(".pilot")).to_contain_text("指南直答")
+                page.get_by_text("运行离线回归").click()
+                expect(page.locator(".eval-result .rate")).to_have_text("100%")
+                expect(page.locator(".eval-result")).to_contain_text("材料字段校验")
                 assert not errors, errors
                 print(
-                    "PASS browser: guided applications, scholarship, validation, 4 widths, natural language, scope and lab link"
+                    "PASS browser: live steps, dialogue, recommendations, review, offline suite, forms, 4 widths, lab link"
                 )
             except Exception:
                 print(errors, page.locator("body").inner_text()[-450:])

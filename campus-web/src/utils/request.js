@@ -49,6 +49,8 @@ service.interceptors.response.use(
           }, 1000)
         })
       }
+    } else if (error.config?.silent) {
+      return Promise.reject(error)
     } else if (status === 403) {
       ElMessage.error('无权限访问该资源')
     } else {

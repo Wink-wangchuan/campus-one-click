@@ -7,7 +7,8 @@
       </div>
       <div class="head-actions">
         <el-button :loading="loadingMetrics" @click="refresh">刷新数据</el-button>
-        <el-button type="primary" :loading="evaluating" @click="runEvaluation">运行评估（20 条）</el-button>
+        <el-button :disabled="evaluating" @click="runEvaluation(false)">运行链路评估（20 条）</el-button>
+        <el-button type="primary" :loading="evaluating" @click="runEvaluation(true)">运行离线回归</el-button>
       </div>
     </div>
 
@@ -48,6 +49,9 @@
       <div class="card-title"><h2>历史评估</h2></div>
       <el-table :data="evalRuns" size="small">
         <el-table-column prop="run_id" label="#" width="60" />
+        <el-table-column label="评测方式" width="100">
+          <template #default="{ row }">{{ row.by_evaluator?.['离线回归'] != null ? '离线回归' : '链路评估' }}</template>
+        </el-table-column>
         <el-table-column prop="started_at" label="运行时间" width="180" />
         <el-table-column prop="total_cases" label="用例数" width="90" />
         <el-table-column prop="passed_cases" label="通过" width="80" />
@@ -105,7 +109,7 @@
       </el-table>
     </div>
 
-    <el-dialog v-model="evalVisible" title="评估完成" width="640px">
+    <el-dialog v-model="evalVisible" title="评估完成" width="min(640px, 94vw)">
       <div v-if="evalResult" class="eval-result">
         <div class="eval-head">
           <div>
@@ -113,6 +117,10 @@
             <strong class="rate">{{ evalResult['总体通过率'] }}%</strong>
           </div>
           <el-tag type="success" effect="light">已写入评估记录</el-tag>
+        </div>
+        <p v-if="evalResult.suite === 'regression'" class="muted">离线回归检查固定用例，不调用在线模型。材料项只检查字段处理。</p>
+        <div v-for="row in evalResult['明细']?.filter(r => !r.passed)" :key="row.id">
+          {{ row.id }} · {{ row.category }} · {{ row.question }}
         </div>
         <el-table :data="categoryRows" size="small">
           <el-table-column prop="category" label="类别" />
@@ -128,7 +136,7 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { getEvalRuns, getMetrics, getTraces, runEval, getPilot } from '@/api'
+import { getEvalRuns, getMetrics, getTraces, runEval, runRegression, getPilot } from '@/api'
 import PilotReport from './PilotReport.vue'
 
 const pilot = ref(null)
@@ -190,10 +198,11 @@ async function loadEvalRuns() {
   }
 }
 
-async function runEvaluation() {
+async function runEvaluation(offline) {
+  if (evaluating.value) return
   evaluating.value = true
   try {
-    const result = await runEval(20)
+    const result = offline ? await runRegression() : await runEval(20)
     if (result?.error) {
       ElMessage.error(result.error)
       return
@@ -214,6 +223,7 @@ onMounted(refresh)
 <style scoped>
 .head-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
 }
 

@@ -71,7 +71,7 @@ def extract_profile(text: str) -> dict:
     # 两项排名必须独立提供。综测排名不能推导学习成绩排名，反之亦然。
     for match in re.finditer(
         r"(?P<label>综合考评|综合测评|综测|综合|学习成绩|成绩|学业|绩点)?"
-        r"\s*(?:排名|名次|排)?\s*(?:在|是|为)?\s*前?\s*(\d+(?:\.\d+)?)\s*[%％]", text
+        r"\s*(?:排名|名次|排)?\s*(?:其实|实际|更正)?(?:在|是|为|改为|改成)?\s*前?\s*(\d+(?:\.\d+)?)\s*[%％]", text
     ):
         label = match["label"]
         if not label and not re.search("排名|名次|前", match[0]):
@@ -84,7 +84,7 @@ def extract_profile(text: str) -> dict:
             p[key] = float(match[2])
 
     # 平均成绩：平均 82 分
-    m = re.search(r"(?:平均|均分)[^\d]{0,4}(\d{2,3}(?:\.\d)?)\s*分", text)
+    m = re.search(r"(?:平均(?:成绩|分)?|均分)\s*(?:是|为|[:：])?\s*(\d{1,3}(?:\.\d{1,2})?)(?![\d.]|\s*[%％])", text)
     if m and 0 <= float(m[1]) <= 100:
         p["avg_score"] = float(m.group(1))
 
@@ -99,7 +99,9 @@ def extract_profile(text: str) -> dict:
             p["discipline"] = "无"
         elif re.search(r"有违纪|违纪过", part):
             p["discipline"] = "有"
-        m = re.search(r"(\d+)\s*门(?:挂科|不及格)|(?:挂科|挂了?|不及格)\s*(\d+)\s*门", part)
+        part = re.sub(r"([一二两三四五六七八九十])(?=门(?:课)?(?:挂科|不及格)|门(?:课)?$)",
+                      lambda m: str(1 + "一二三四五六七八九十".index(m[1].replace("两", "二"))), part)
+        m = re.search(r"(\d+)\s*门(?:课)?(?:挂科|不及格)|(?:挂科|挂了?|不及格)\s*(\d+)\s*门", part)
         if m and len(m[1] or m[2]) <= 3 and int(m[1] or m[2]) <= 200:
             p["failed_courses"] = int(m[1] or m[2])
         elif re.search(r"(?:无|没有|没|未)(?:挂科|不及格)", part):

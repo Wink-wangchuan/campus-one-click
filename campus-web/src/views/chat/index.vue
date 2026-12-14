@@ -37,8 +37,11 @@
             <div v-if="msg.origin" class="origin">
               <strong>{{ msg.origin }}</strong>
               <span v-if="msg.agent">{{ msg.agent }}</span>
+              <span v-if="msg.department && msg.agent !== msg.department">{{ msg.department }}</span>
               <span v-if="msg.time">{{ msg.time }}</span>
             </div>
+            <div v-if="msg.continued" class="context">沿用上文 · {{ msg.continued }}</div>
+            <ProcessSteps :steps="msg.steps" />
             <div v-if="msg.text" class="bubble">{{ msg.text }}</div>
             <div v-if="msg.degraded" class="notice">本次未能取得 AgentArts 回答，已改用本地指南。再次提问时请写明事项。</div>
             <details v-if="msg.refs?.length" class="refs" @toggle="scrollIfLast(idx)">
@@ -53,6 +56,8 @@
                 @click="openApply(choice)">{{ choice.name }}</el-button>
             </div>
             <div v-if="msg.role === 'bot' && !msg.lab" class="actions next">
+              <el-button v-if="msg.topic && !['图书馆', '毕业'].includes(msg.topic) && idx === messages.length - 1 && !loading && !msg.degraded"
+                size="small" @click="send('需要哪些材料？')">追问办理材料</el-button>
               <el-button v-if="msg.expand" size="small" :disabled="loading" @click="send(msg.expand, 'detail')">请 AgentArts 详细解答</el-button>
               <el-button v-if="msg.retry" size="small" :disabled="loading" @click="send(msg.retry)">重新提问</el-button>
               <el-button v-if="msg.service" type="primary" plain size="small" @click="openApply(msg.service, msg.draft)">
@@ -67,6 +72,7 @@
           <b>先看校内指南</b> · {{ preview.title }} · {{ preview.section }}
           <p>{{ preview.text }}</p>
         </div>
+        <ProcessSteps v-if="loading" :steps="liveSteps" live />
         <div v-if="loading" class="msg bot pending">
           <span class="bot-avatar"><el-icon><ChatDotRound /></el-icon></span>
           <div class="bubble typing">
@@ -77,6 +83,7 @@
         </div>
       </div>
 
+      <div class="context hint">同一事项可接着补充或更正条件。闲置 15 分钟或新建对话后清除上下文。</div>
       <div class="chat-input">
         <el-input ref="inputRef" v-model="question" type="textarea" :rows="2" resize="none"
           maxlength="500" aria-label="输入校园问题" placeholder="输入问题，Shift + Enter 换行"
@@ -94,7 +101,8 @@
 <script setup>
 import { nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { aiChat, health, listServices, kbSearch } from '@/api'
+import ProcessSteps from './ProcessSteps.vue'
+import { chatProgress, clearChat, aiChat, health, listServices, kbSearch } from '@/api'
 import { useUserStore } from '@/store/user'
 import ApplyDialog from '@/components/ApplyDialog.vue'
 
@@ -175,6 +183,8 @@ function formatAnswer(res, q) {
   const refs = [...new Set(sources.map(s => [s.doc, s.section].filter(Boolean).join(' · ')))]
   const text = (res.answer_body || res.answer).replace(/\*\*([^*\n]+)\*\*/g, '$1')
   return {
+    department: ({ jiaowuzhushou: '教务助手', xuegongzhushou: '学工助手', houqinzhushou: '后勤助手' })[res.workflow],
+    steps: res.steps, continued: res.continued, topic: res.topic,
     role: 'bot', text, refs, origin: origins[res.provider] || '校园问答',
     agent: res.agent === 'AgentArts' ? '' : res.agent,
     time: res.latency_ms > 0 ? (res.latency_ms < 100 ? '少于 0.1 秒' : (res.latency_ms / 1000).toFixed(1) + ' 秒') : '',
@@ -200,7 +210,29 @@ function onEnter(event) {
   send()
 }
 
+const liveSteps = ref([])
+let pollTimer
+function resetContext() {
+  clearChat(conversationId).catch(() => {})
+  conversationId = newId()
+}
+
+async function poll(id, request) {
+  if (active !== request) return
+  try {
+    const { steps } = await chatProgress(id, request.signal)
+    if (active !== request) return
+    if (steps?.length) {
+      const added = steps.length !== liveSteps.value.length
+      liveSteps.value = steps
+      if (added) scrollBottom()
+    }
+    pollTimer = setTimeout(() => poll(id, request), 1400)
+  } catch { /* 无法获取进度时仍等待最终答复 */ }
+}
+
 function cancelRequest() {
+  clearTimeout(pollTimer)
   active?.abort()
   active = null
   clearInterval(timer)
@@ -210,14 +242,14 @@ function cancelRequest() {
 function stopWaiting() {
   const retry = messages.value.at(-1).text
   cancelRequest()
-  conversationId = newId()
+  resetContext()
   messages.value.push({ role: 'bot', text: '已停止等待。后台可能仍在处理，下一问将使用独立会话。', retry })
   scrollBottom()
 }
 
 function newChat() {
   cancelRequest()
-  conversationId = newId()
+  resetContext()
   messages.value = []
   question.value = ''
   inputRef.value?.focus()
@@ -253,6 +285,7 @@ async function send(preset, mode = 'auto') {
   messages.value.push({ role: 'user', text: q })
   if (!preset) question.value = ''
   if (lab) {
+    resetContext()
     messages.value.push({ role: 'bot', lab })
     scrollBottom()
     return
@@ -269,24 +302,26 @@ async function send(preset, mode = 'auto') {
   }, 600)
   scrollBottom()
   try {
-    // 直答不建立云端会话。仅对指代上一问的短追问补充已匹配的公开问题。
-    const followUp = !preset && previous?.expand && /^(那|它|这个|还要|还需|英文版|中文版|要多久|要带)/.test(q)
-    const text = followUp ? '关于“' + previous.expand + '”，' + q : q
-    const res = await aiChat({ question: text, mode, conversation_id: conversationId }, request.signal)
+    liveSteps.value = []
+    const id = newId()
+    pollTimer = setTimeout(() => poll(id, request), 450)
+    const res = await aiChat({ question: q, mode, conversation_id: conversationId,
+      request_id: id, remember: true, no_ticket: true }, request.signal)
     if (request.signal.aborted) return
     if (!res?.answer) throw new Error('empty')
     aiUp.value = true
     messages.value.push(formatAnswer(res, q))
-    if (res.degraded || res.provider === 'faq') conversationId = newId()
+    if (res.degraded) resetContext()
   } catch {
     if (request.signal.aborted) return
     aiUp.value = false
-    conversationId = newId()
+    resetContext()
     messages.value.push({ role: 'bot', text: '暂时没有收到回答。你可以重试，或直接查阅办事指南。',
       retry: q, link: ['/knowledge', '查看办事指南'] })
   } finally {
     clearTimeout(previewTimer)
     if (active === request) {
+      clearTimeout(pollTimer)
       clearInterval(timer)
       active = null
       loading.value = false
@@ -295,7 +330,10 @@ async function send(preset, mode = 'auto') {
   }
 }
 
-onUnmounted(cancelRequest)
+onUnmounted(() => {
+  cancelRequest()
+  if (messages.value.length) resetContext()
+})
 onMounted(() => {
   if (user.isStudent) listServices().then(list => { catalog = list || [] }).catch(() => {})
   health().then(data => { if (aiUp.value === null) aiUp.value = !!data?.ai?.up })
@@ -304,6 +342,8 @@ onMounted(() => {
 </script>
 
 <style scoped>
+.context { font-size: 12px; color: #52688a; }
+.hint { padding: 6px 16px; text-align: center; }
 .chat-shell {
   display: flex;
   flex-direction: column;

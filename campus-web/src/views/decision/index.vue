@@ -20,6 +20,8 @@
               <el-option v-for="name in topics" :key="name" :label="name" :value="name" />
             </el-select>
           </el-form-item>
+          <MaterialReview :key="reviewKey" :allowed="visible.map(f => f.key)" :expanded="route.query.review === '1'"
+            @confirm="applyReview" />
           <el-form-item class="description" label="情况描述">
             <template #label>情况描述<span class="optional">选填</span></template>
             <el-input v-model="question" type="textarea" :autosize="{ minRows: 2, maxRows: 5 }"
@@ -60,6 +62,11 @@
           <p>结果会标出符合的条件、还差什么，以及办理材料和依据。</p>
         </div>
         <template v-else>
+          <div v-if="user.isStudent && result.recommendations" class="pin">
+            <b>{{ result.recommendations.next }}</b>
+            <p>仅在本页签保留推荐摘要。刷新、退出或主动移除后清空。</p>
+            <el-button size="small" plain type="primary" @click="pin">在工作台查看本次推荐</el-button>
+          </div>
           <aside v-for="c in result.conflicts" :key="c.a + c.b">
             <b>同一学年请留意</b>
             <p>{{ c.message }}</p><small>{{ c.source }}</small>
@@ -97,12 +104,27 @@
 
 <script setup>
 import { computed, nextTick, reactive, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import MaterialReview from '@/components/MaterialReview.vue'
+import { useUserStore } from '@/store/user'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { aiDecision } from '@/api'
 
 const topics = ['按描述匹配', '奖学金', '国家奖学金', '国家励志奖学金', '国家助学金', '助学贷款', '资助', '转专业', '毕业', '全部项目']
 const route = useRoute()
+const user = useUserStore()
+const router = useRouter()
+const reviewKey = ref(0)
+function pin() {
+  user.recommendations = result.value.recommendations
+  router.push('/dashboard')
+}
+function applyReview(values) {
+  for (const field of visible.value) {
+    if (values[field.key] != null) form[field.key] = field.options ? values[field.key] : String(values[field.key])
+  }
+  ElMessage.success('已填入所选字段，请核对后开始判定')
+}
 const topic = ref(topics.includes(route.query.topic) ? route.query.topic : topics[0])
 const yesNo = [[true, '是'], [false, '否']]
 const fields = [
@@ -152,6 +174,7 @@ watch([topic, question, form], () => {
 }, { flush: 'sync' })
 
 function clear() {
+  reviewKey.value++
   question.value = ''
   fields.forEach(f => { form[f.key] = undefined })
   result.value = null
@@ -206,6 +229,7 @@ async function run() {
 </script>
 
 <style scoped>
+.pin { background: #f2f7ff; color: #284c8c; border-radius: 10px; padding: 14px; line-height: 1.6; font-size: 13px; }
 .decision { padding-bottom: 24px; }
 .columns { display: grid; grid-template-columns: minmax(360px, .95fr) minmax(0, 1.05fr); gap: 18px; align-items: start; }
 .sheet { background: var(--surface, white); border: 1px solid var(--line); border-radius: 18px; box-shadow: var(--shadow-1); padding: 22px; min-width: 0; }

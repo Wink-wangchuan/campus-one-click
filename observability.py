@@ -35,6 +35,7 @@ import json
 import os
 import time
 from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime
 from uuid import uuid4
 
@@ -45,6 +46,9 @@ from config import (TRACE_FILE, CHARS_PER_TOKEN, PRICE_PER_1K_PROMPT,
 # ----------------------------------------------------------------------
 # 一、Token 与成本估算
 # ----------------------------------------------------------------------
+span_observer = ContextVar("span_observer", default=None)
+
+
 def estimate_tokens(text: str) -> int:
     """
     粗略估算 token 数。中文里 1 个 token 大约对应 1.5 个汉字，
@@ -115,11 +119,20 @@ class Tracer:
         }
         self.spans.append(record)
         self._stack.append(name)
+        observer = span_observer.get()
+        failed = False
+        if observer:
+            observer(name, None)
         try:
             yield
+        except Exception:
+            failed = True
+            raise
         finally:
             self._stack.pop()
             record["ms"] = round((time.time() - start) * 1000, 2)
+            if observer:
+                observer(name, record["ms"], failed)
 
     def count_llm(self, prompt_text: str, completion_text: str):
         """登记一次模型调用的 token 消耗。"""

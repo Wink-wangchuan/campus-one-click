@@ -12,7 +12,7 @@ import './styles/index.css'
 const app = createApp(App)
 
 // 构建标识：排查线上缓存时可在控制台执行 __CAMPUS_BUILD__ 查看
-window.__CAMPUS_BUILD__ = '2026-12-15.6'
+window.__CAMPUS_BUILD__ = '2026-12-15.7'
 
 for (const [key, component] of Object.entries(ElementPlusIconsVue)) {
   app.component(key, component)

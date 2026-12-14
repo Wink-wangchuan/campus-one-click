@@ -275,13 +275,17 @@ def node_decision(state, tracer):
     （"我 82 分、排名 18%" → "我 ** 分、排名 **"），避免个人敏感信息落到日志里。
     """
     tracer.mask_question()
-    try:
-        r = call_mcp("evaluate_policy", {"question": state["question"], "profile": state.get("profile") or {}})
-        tracer.use_tool("mcp:evaluate_policy")
-        state["mcp"] = {"tool": "evaluate_policy", "status": "ok"}
-    except ToolUnavailable:
+    if (state.get("repair") or {}).get("local_decision"):
         r = run_decision(state["question"], profile=state.get("profile"))
-        state["mcp"] = {"tool": "evaluate_policy", "status": "fallback"}
+        tracer.use_tool("policy_rules")
+    else:
+        try:
+            r = call_mcp("evaluate_policy", {"question": state["question"], "profile": state.get("profile") or {}})
+            tracer.use_tool("mcp:evaluate_policy")
+            state["mcp"] = {"tool": "evaluate_policy", "status": "ok"}
+        except ToolUnavailable:
+            r = run_decision(state["question"], profile=state.get("profile"))
+            state["mcp"] = {"tool": "evaluate_policy", "status": "fallback"}
     state["decision"] = r
     state["answer"] = _decision_summary(r)
     # 决策的"来源"是政策条文，转成和知识库引用一样的结构，前端可以共用一套展示

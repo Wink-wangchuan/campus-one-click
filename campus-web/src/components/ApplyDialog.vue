@@ -20,7 +20,9 @@
         </div>
       </div>
 
-      <p v-if="initial && Object.keys(initial).length" class="draft-tip">已填入对话中确认的信息，请核对后再提交。可直接修改。</p>
+      <p v-if="initial && Object.keys(initial).length" class="draft-tip">已填入所选信息，请核对后再提交。可直接修改。</p>
+      <MaterialReview v-if="service.name === '奖助学金申请'" :allowed="['academic_year','level','award']"
+        :attachment="uploads['成绩单照片']?.file" @confirm="applyReview" />
       <el-form ref="formRef" :model="form" label-position="top" class="apply-form">
         <el-form-item
           v-for="field in service.fields || []"
@@ -75,7 +77,7 @@
       <div v-if="(service.materials || []).length" class="materials">
         <div class="materials-title">
           <strong>材料上传</strong>
-          <span class="muted">照片仅用于本次事项核验，不会离开内网</span>
+          <span class="muted">点击提交时上传附件，不自动识别</span>
         </div>
         <div
           v-for="mat in service.materials"
@@ -87,13 +89,14 @@
             <span>{{ mat.desc }}</span>
           </div>
           <div class="material-action">
-            <span v-if="uploads[mat.label]" class="tag green">已上传</span>
-            <span v-else class="tag gray">未上传</span>
-            <el-button size="small" @click="pick(mat.label)">选择照片</el-button>
+            <span v-if="uploads[mat.label]" class="tag green">已选择</span>
+            <span v-else class="tag gray">未选择</span>
+            <el-button size="small" :disabled="submitting" @click="pick(mat.label)">选择照片</el-button>
             <el-button
               v-if="uploads[mat.label]"
               size="small"
               text
+              :disabled="submitting"
               type="danger"
               @click="remove(mat.label)"
             >
@@ -119,6 +122,7 @@
 </template>
 
 <script setup>
+import MaterialReview from './MaterialReview.vue'
 import { ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { aiUpload, createApplication } from '@/api'
@@ -163,20 +167,24 @@ function remove(label) {
   if (inputs[label]) inputs[label].value = ''
 }
 
-async function onFile(label, event) {
+function onFile(label, event) {
   const file = event.target.files?.[0]
   if (!file) return
   if (file.size > 8 * 1024 * 1024) {
     ElMessage.warning('照片请小于 8 MB')
     return
   }
-  try {
-    const dataB64 = await toBase64(file)
-    const res = await aiUpload({ filename: file.name, data_b64: dataB64 })
-    uploads.value[label] = res.image_path
-    ElMessage.success('材料已上传')
-  } catch {
-    if (inputs[label]) inputs[label].value = ''
+  uploads.value[label] = { file }
+  event.target.value = ''
+}
+
+function applyReview(values) {
+  for (const field of props.service.fields || []) {
+    const value = values[field.key]
+    if (value == null) continue
+    if (field.options?.length && !field.options.includes(value)) {
+      ElMessage.info('该奖项不属于本表可申请项目，请手动选择')
+    } else form.value[field.key] = value
   }
 }
 
@@ -200,19 +208,27 @@ async function submit() {
   }
   for (const mat of props.service.materials || []) {
     if (mat.required && !uploads.value[mat.label]) {
-      ElMessage.warning(`请上传材料：${mat.label}`)
+      ElMessage.warning(`请选择材料：${mat.label}`)
       return
     }
   }
   submitting.value = true
   try {
-    const materials = Object.entries(uploads.value).map(([label, imagePath]) => ({
-      label,
-      imagePath
-    }))
+    const materials = []
+    const serviceCode = props.service.code
+    const snapshot = { ...form.value }
+    const files = uploads.value
+    for (const [label, entry] of Object.entries(files)) {
+      if (!entry.path) {
+        const res = await aiUpload({ purpose: 'material', data_b64: await toBase64(entry.file) })
+        entry.path = res.image_path
+      }
+      if (uploads.value !== files || !props.modelValue) return
+      materials.push({ label, imagePath: entry.path })
+    }
     await createApplication({
-      serviceCode: props.service.code,
-      form: form.value,
+      serviceCode,
+      form: snapshot,
       materials
     })
     ElMessage.success('事项已提交，等待辅导员审批')

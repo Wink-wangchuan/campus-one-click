@@ -154,6 +154,101 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual([event["new_status"] for event in self.get(path)[1]["events"]],
                          ["已受理", "派单中", "已完工"])
 
+    def test_material_is_optional_and_previews_do_not_store(self):
+        from backend import materials
+        body = dict(data_b64=PHOTO, purpose="material", preview_only=True, material_kind="transcript")
+        with patch.object(materials, "VISION_BASE_URL", "https://example.invalid/v1"), \
+                patch.object(materials, "_infer") as infer, patch.object(store, "record_upload") as record, \
+                patch("vision_plugin.analyze_fault_image") as fault:
+            status, result = self.post("/api/upload", body)
+            self.assertEqual(status, 200)
+            self.assertEqual(result["review"]["status"], "manual")
+            self.assertNotIn("upload_id", result)
+            infer.assert_not_called()
+            record.assert_not_called()
+            fault.assert_not_called()
+        with patch("vision_plugin.analyze_fault_image") as fault:
+            status, upload = self.post("/api/upload", {"data_b64": PHOTO, "purpose": "material"})
+            self.assertEqual(status, 200)
+            fault.assert_not_called()
+            self.assertEqual(self.make_ticket("material", upload_id=upload["upload_id"])[0], 400)
+        self.assertEqual(self.post("/api/upload", dict(body, preview_only=False))[0], 400)
+
+    def test_material_unclear_or_wrong_type_never_prefills(self):
+        from backend.materials import normalize
+        for result in ({"kind": "student_card", "readable": True, "grade": 2},
+                       {"kind": "transcript", "readable": False, "grade": 2}):
+            self.assertFalse(normalize("transcript", result)["fields"])
+
+    def test_regression_offline_is_repeatable_admin_only(self):
+        body = {"suite": "regression"}
+        self.assertEqual(self.post("/api/eval", body)[0], 403)
+        with patch.object(service, "get_router", side_effect=AssertionError):
+            status, report = self.post("/api/eval", body, "admin")
+        self.assertEqual(status, 200)
+        self.assertGreaterEqual(report["用例数"], 100)
+        self.assertEqual(len(set(row["question"] for row in report["明细"])), report["用例数"])
+        self.assertEqual([r["id"] for r in report["明细"] if not r["passed"]], [])
+        self.assertEqual(self.get("/api/eval/runs", "admin")[1]["runs"][0]["by_evaluator"], {"离线回归": 100})
+
+    def test_turn_scope_reset_and_late_completion(self):
+        from backend import conversation
+        body = {"conversation_id": "dialog-a", "remember": True, "mode": "auto"}
+        user = store.get_user("student-a")
+        key = service._chat_session(body, user)
+        with patch("workflow.call_mcp", side_effect=AssertionError):
+            response = self.post("/api/chat", dict(body, question="我大二，成绩前8%，能申请国奖吗？"))[1]
+            self.assertTrue(response["steps"])
+            self.assertNotIn("context", response)
+            self.assertNotIn("spans", response)
+            self.assertTrue(all(s["status"] == "done" for s in response["steps"]))
+            self.assertEqual(conversation.read(key)["fields"]["grade"], 2)
+            self.assertFalse(conversation.read(service._chat_session(body, store.get_user("student-b"))))
+            self.assertFalse(conversation.read(service._chat_session(dict(body, conversation_id="another"), user)))
+            follow = self.post("/api/chat", dict(body, question="综测前9%，无挂科，无违纪"))[1]
+            self.assertEqual(follow["decision"]["eligible"], ["国家奖学金"])
+        turn, state = conversation.start_turn(key)
+        self.assertEqual(self.post("/api/chat/reset", body)[0], 200)
+        conversation.save(key, state, turn)
+        self.assertFalse(conversation.read(key))
+
+    def test_follow_up_shortcuts_respect_detail_and_extra_conditions(self):
+        from backend.conversation import resolve
+        previous = {"topic": "在读证明"}
+        q = "那需要多久才能拿到？"
+        self.assertEqual(resolve(q, {}, previous, fast=True)[0], "在读证明最快多久能拿到")
+        self.assertEqual(resolve(q, {}, previous)[0], "关于在读证明，" + q)
+        self.assertEqual(resolve("那加急要多久", {}, previous, fast=True)[0], "关于在读证明，那加急要多久")
+
+    def test_inactive_session_expires(self):
+        from backend import conversation
+        with patch.object(conversation.time, "monotonic", return_value=1000):
+            conversation.save("test-expiry", {"topic": "成绩单"})
+        with patch.object(conversation.time, "monotonic", return_value=1901):
+            self.assertEqual(conversation.read("test-expiry"), {})
+
+    def test_progress_is_scoped_and_expires(self):
+        from backend import conversation
+        key = ("student-a", "pending-test")
+        _, observe = conversation.begin(key)
+        path = "/api/chat/progress?request_id=pending-test"
+        try:
+            observe("大模型节点", None)
+            self.assertEqual(self.get(path)[1]["steps"][0]["status"], "running")
+            self.assertEqual(self.get(path, "student-b")[1]["steps"], [])
+            observe("大模型节点", 15, True)
+            self.assertEqual(self.get(path)[1]["steps"][0]["status"], "failed")
+        finally:
+            conversation.finish(key)
+        self.assertEqual(self.get(path)[1]["steps"], [])
+
+    def test_recommendation_does_not_copy_profile(self):
+        report = self.post("/api/decision", {"keyword": "全部项目", "profile": {"avg_score": 82.39}})[1]
+        rec = report["recommendations"]
+        self.assertEqual(len(rec["items"]), 6)
+        self.assertNotIn("82.39", json.dumps(rec))
+        self.assertFalse(any(row["apply"] for row in rec["items"]))
+
     def test_photo_preview_does_not_store_or_use_text_hints(self):
         with patch("vision_plugin.analyze_fault_image", return_value=VISION) as analyze, \
                 patch.object(store, "record_upload") as record:

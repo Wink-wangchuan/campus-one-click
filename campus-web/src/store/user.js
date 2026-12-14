@@ -25,6 +25,7 @@ const PERMISSIONS = {
 
 export const useUserStore = defineStore('user', {
   state: () => ({
+    recommendations: null,
     token: getToken(),
     user: getUser()
   }),
@@ -43,6 +44,7 @@ export const useUserStore = defineStore('user', {
   actions: {
     async doLogin(username, password) {
       const data = await loginApi({ username, password })
+      this.recommendations = null
       this.token = data.token
       this.user = data.user
       setToken(data.token)
@@ -64,6 +66,7 @@ export const useUserStore = defineStore('user', {
       } catch {
         // 忽略：无状态令牌，本地清理才是关键
       }
+      this.recommendations = null
       this.token = ''
       this.user = null
       clearAuth()

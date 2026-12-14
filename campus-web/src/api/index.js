@@ -72,3 +72,10 @@ export const aiUploadBlob = (filename) =>
 // 材料照片需要带 JWT 取回，转成浏览器可直接展示的 blob 地址
 export const fetchUploadBlob = (imageUrl) =>
   request.get(imageUrl.replace(/^\/api/, ''), { responseType: 'blob' })
+
+export const chatProgress = (id, signal) =>
+  request.get('/ai/chat/progress', { params: { request_id: id }, signal, silent: true, timeout: 3500 })
+export const clearChat = (id) => request.post('/ai/chat/reset', { conversation_id: id }, { silent: true })
+export const reviewMaterial = (data, signal) =>
+  request.post('/ai/upload', { ...data, preview_only: true, purpose: 'material' }, { signal, timeout: 115000 })
+export const runRegression = () => request.post('/ai/eval', { suite: 'regression' })
