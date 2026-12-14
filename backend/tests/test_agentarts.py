@@ -79,6 +79,19 @@ class AgentArtsTest(unittest.TestCase):
             self.assertFalse(result.get("workflow"))
         self.http.assert_not_called()
 
+    def test_college_grant_is_per_semester_not_per_year(self):
+        for q in ("国家贫困生助学金有几档？", "一般困难每学期助学金能拿多少？",
+                  "本校专科特困助学金每学期发多少钱？"):
+            result = self.ask(q)
+            self.assertEqual(result["provider"], "policy")
+            school, national = result["answer"].split("全国参考：", 1)
+            for term in ("本校", "每人每学期", "学生提供", "特困 2350 元", "困难 1850 元",
+                         "一般困难 1400 元", "学校当学期通知"):
+                self.assertIn(term, school)
+            self.assertNotIn("3700", school)
+            self.assertIn("每人每年平均 3700 元", national)
+        self.http.assert_not_called()
+
     def test_cloud_route_and_sources(self):
         result = self.ask()
         self.assertEqual(result["provider"], "agentarts")

@@ -134,6 +134,9 @@ def detect_intent(question: str) -> dict:
     has_decision_word = any(w in q for w in DECISION_WORDS)
     has_topic = any(w in q for w in DECISION_TOPICS)
     has_profile = bool(re.search(r"(大一|大二|大三|大四|年级|排名|绩点|认定|不及格|挂科|学分|答辩|名额)", q))
+    # “每学期能拿多少”是金额咨询，不能据此推断已通过资格认定。
+    if "助学金" in q and "能拿多少" in q and not has_profile:
+        has_decision_word = any(w in q.replace("能拿多少", "") for w in DECISION_WORDS)
     if has_decision_word and (has_topic or has_profile):
         return {"intent": "decision"}
 
@@ -350,11 +353,14 @@ def node_retrieve(state, tracer):
 
 def _aid_amounts(question):
     """从结构化规则取数，避免把平均标准、上限或其他学段混作实际到账金额。"""
-    if not any(w in question for w in ("多少钱", "多少元", "多少", "金额", "几档", "额度", "标准", "上限")):
+    if not any(w in question for w in ("多少", "金额", "几档", "额度", "标准", "上限", "各档发", "各档补贴")):
         return []
     if any(w in question for w in ("研究生", "硕士", "博士", "退役", "利率", "利息", "还款", "几天", "名额")):
         return []
-    if not any(w in question for w in ("国家助学金", "助学贷款", "生源地贷款")):
+    grant = "国家助学金" in question or "贫困生助学金" in question
+    if "助学金" in question and not any(w in question for w in ("奖助学金", "校级", "企业", "社会助学金")):
+        grant |= any(w in question for w in ("本校", "我校", "我们学校", "学期", "特困", "困难"))
+    if not grant and not any(w in question for w in ("助学贷款", "生源地贷款")):
         return []
     from policy_rules import load_policies
     from decision import policy_scope
@@ -364,9 +370,15 @@ def _aid_amounts(question):
 
 def node_aid(state, tracer):
     policies = state["aid_amounts"]
-    state.update(provider="policy", hit=True,
-                 answer="\n".join(p["name"] + " · " + p["amount"] for p in policies)
-                        + "。具体金额以当年学校通知或经办机构审核为准。",
+    lines = []
+    for p in policies:
+        if p["id"] == "P3":
+            lines.append(p["amount"].replace("。全国参考：", "。\n全国参考：") + "。")
+        else:
+            lines.append(p["name"] + " · " + p["amount"] + "。")
+    if any(p["id"] != "P3" for p in policies):
+        lines.append("具体金额以当年学校通知或经办机构审核为准。")
+    state.update(provider="policy", hit=True, answer="\n".join(lines),
                  sources=[{"doc": p["name"], "section": p["source"]} for p in policies])
     tracer.spans[-1]["attrs"].update(provider="policy")
     tracer.use_tool("policy_amounts")

@@ -24,6 +24,14 @@ class EvaluationTests(unittest.TestCase):
                 self.assertFalse(all(score_aid(case, alt).values()))
         self.assertFalse(score_aid(AID_CASES[1], {"answer": "一般为20000元。"})["fact"])
 
+    def test_campus_grant_requires_semester_and_correct_tiers(self):
+        case = next(c for c in AID_CASES if c["id"] == "AID-CAMPUS")
+        answer = "学生提供的参考，每人每学期：特困2350元、困难1850元、一般困难1400元。出处：《学工办事指南》"
+        self.assertTrue(all(score_aid(case, dict(self.reply, answer=answer)).values()))
+        for wrong in [answer.replace("每学期", "每年"), answer.replace("1850", "1400"),
+                      answer.replace("学生提供的参考", "固定发放")]:
+            self.assertFalse(score_aid(case, dict(self.reply, answer=wrong))["fact"])
+
     def test_aid_cross_check_requires_both_sources(self):
         case = next(c for c in AID_CASES if c["id"] == "AID-CROSS")
         body = "平均 3700 元，高校在 2500—5000 元内确定，可分 2—3 档。"
