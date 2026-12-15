@@ -49,7 +49,7 @@
             <PolicyAnswer v-if="msg.decision?.details" :result="msg.decision" :can-apply="!!awardService"
               @apply="award => openApply(awardService, { award })" />
             <div v-else-if="msg.text" class="bubble">{{ msg.text }}</div>
-            <div v-if="msg.degraded" class="notice">本次未能取得 AgentArts 回答，已改用本地指南。再次提问时请写明事项。</div>
+            <div v-if="msg.degraded" class="notice">{{ msg.refs?.length ? "云端未能给出有效答复，已改用校内指南。" : "暂时无法取得云端答复，请稍后重试。" }}</div>
             <details v-if="msg.refs?.length" class="refs" @toggle="scrollIfLast(idx)">
               <summary>查阅依据 · {{ msg.refs.length }} 个小节</summary>
               <div v-for="source in msg.refs" :key="source">{{ source }}</div>
@@ -77,7 +77,7 @@
           </div>
         </div>
         <div v-if="loading && group.length" class="preview">
-          <b>已拆为 {{ group.length }} 个问题，分别查询</b>
+          <b aria-live="polite">分项查询 · 已完成 {{ group.filter(task => task.done).length }}/{{ group.length }}</b>
           <p v-for="task in group" :key="task.text">{{ task.name }} · {{ task.status }}</p>
         </div>
         <div v-if="loading && preview" class="preview">
@@ -92,7 +92,7 @@
             <i></i><i></i><i></i>
             <span>{{ elapsed < 15 ? '正在处理' : '仍在等待回答' }} · {{ elapsed }} 秒</span>
           </div>
-          <button class="cancel" @click="stopWaiting">停止等待</button>
+          <button class="cancel" @click="stopWaiting">{{ preview ? '保留摘录并停止等待' : '停止等待' }}</button>
         </div>
       </div>
 
@@ -258,8 +258,10 @@ async function poll(id, request) {
       liveSteps.value = steps
       if (added) scrollBottom()
     }
-    pollTimer = setTimeout(() => poll(id, request), 1400)
-  } catch { /* 无法获取进度时仍等待最终答复 */ }
+  } catch { /* 单次进度请求失败不影响正文返回 */ }
+  if (active === request && !request.signal.aborted) {
+    pollTimer = setTimeout(() => poll(id, request), elapsed.value >= 20 && !partial.value ? 3000 : 1400)
+  }
 }
 
 function cancelRequest() {
@@ -270,11 +272,26 @@ function cancelRequest() {
   loading.value = false
 }
 
+function stoppedReply(retry, part) {
+  const msg = { role: 'bot', part, retry, text: '已停止等待。后台可能仍在处理。' }
+  if (preview.value) {
+    const { title, section, text } = preview.value
+    Object.assign(msg, { origin: '校内指南摘录 · 已停止等待', text, refs: [title + ' · ' + section] })
+  }
+  return msg
+}
+
 function stopWaiting() {
-  const retry = messages.value.at(-1).text
   cancelRequest()
   resetContext()
-  messages.value.push({ role: 'bot', text: '已停止等待。后台可能仍在处理，下一问将使用独立会话。', retry })
+  if (group.value.length) {
+    // 已完成的分项留在原位，只重试尚未返回的问题。
+    for (const task of group.value.filter(item => !item.done)) {
+      messages.value.push(stoppedReply(task.text, task.name + ' · ' + task.text))
+    }
+  } else {
+    messages.value.push(stoppedReply(messages.value.at(-1).text))
+  }
   scrollBottom()
 }
 
@@ -315,7 +332,7 @@ const group = ref([])
 const departments = [
   ['教务', /在读证明|成绩单|缓考|复学|休学/],
   ['学工', /助学金|奖学金|助学贷款|请假|销假/],
-  ['后勤', /场地预约|宿舍调换|换宿舍|教室预约/]
+  ['后勤', /场地预约|宿舍调换|换宿舍|教室预约|机动车限速|快递驿站|校园网缴费|宿舍水电费|临时校园卡/]
 ]
 function splitQuestions(q) {
   if (/能申请|符合|比较|同时获得|综测|排名|挂科|报修|工单|机房/.test(q)) return []
@@ -333,19 +350,24 @@ function splitQuestions(q) {
 async function collaborate(tasks, request) {
   resetContext()
   group.value = tasks
-  const replies = await Promise.all(group.value.map(async task => {
+  const start = messages.value.length
+  await Promise.all(group.value.map(async (task, index, list) => {
+    let answer
     try {
       const response = await aiChat({ question: task.text, mode: 'auto', request_id: newId(),
         no_ticket: true, conversation_id: newId() }, request.signal)
-      const answer = formatAnswer(response, task.text)
-      task.status = '已返回'
-      return { ...answer, part: task.name + ' · ' + task.text }
+      if (!response?.answer) throw new Error('empty')
+      answer = formatAnswer(response, task.text)
     } catch {
-      task.status = '待重试'
-      return { role: 'bot', part: task.name, retry: task.text, text: '本项未取得答复，可以单独重试。' }
+      answer = { role: 'bot', retry: task.text, text: '本项未取得答复，可以单独重试。' }
     }
+    if (active !== request || request.signal.aborted) return
+    task.done = true
+    task.status = answer.retry ? '待重试' : '已返回'
+    const before = list.slice(0, index).filter(t => t.done).length
+    messages.value.splice(start + before, 0, { ...answer, part: task.name + ' · ' + task.text })
+    scrollBottom()
   }))
-  if (!request.signal.aborted) messages.value.push(...replies)
 }
 
 async function send(preset, mode = 'auto') {
@@ -395,8 +417,13 @@ async function send(preset, mode = 'auto') {
     if (request.signal.aborted) return
     aiUp.value = false
     resetContext()
-    messages.value.push({ role: 'bot', text: '暂时没有收到回答。你可以重试，或直接查阅办事指南。',
-      retry: q, link: ['/knowledge', '查看办事指南'] })
+    const failure = { role: 'bot', retry: q, link: ['/knowledge', '查看办事指南'],
+      text: '暂时没有收到回答。你可以重试，或直接查阅办事指南。' }
+    if (preview.value) {
+      const { title, section, text } = preview.value
+      Object.assign(failure, { origin: '校内指南摘录 · 云端暂未返回', text, refs: [title + ' · ' + section] })
+    }
+    messages.value.push(failure)
   } finally {
     clearTimeout(previewTimer)
     if (active === request) {
@@ -648,6 +675,8 @@ onMounted(() => {
 }
 .preview p { font-size: 13px; margin: 4px 0 0; }
 .pending {
+  align-items: center;
+  flex-wrap: wrap;
   max-width: 100%;
 }
 

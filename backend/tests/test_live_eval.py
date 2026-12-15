@@ -1,10 +1,21 @@
 """Test the evaluator with fixtures only, never call an online endpoint here."""
 import json
 import unittest
-from live_eval import score, score_auto, score_aid, AID_CASES, summary, ROOT
+from live_eval import guide_cases, score_guide, score, score_auto, score_aid, AID_CASES, summary, ROOT
 
 
 class EvaluationTests(unittest.TestCase):
+    def test_guide_evaluation_rejects_fallback_wrong_route_and_fake_citation(self):
+        cases = guide_cases()
+        self.assertEqual([c["mode"] for c in cases], ["auto"] * 7 + ["detail"] * 4)
+        case = cases[7]
+        reply = dict(provider="agentarts", workflow="houqinzhushou", degraded=False,
+                     answer="限速 20 公里/小时。出处：《后勤办事指南》")
+        self.assertTrue(all(score_guide(case, reply).values()))
+        for changes in [dict(degraded=True), dict(workflow=""), dict(provider="faq"),
+                        dict(answer="后勤办事指南限速20公里/小时"), dict(answer="120公里。出处：《后勤办事指南》")]:
+            self.assertFalse(all(score_guide(case, {**reply, **changes}).values()))
+
     def setUp(self):
         self.case = json.loads((ROOT / "data/live_cases.json").read_text(encoding="utf-8"))[1]
         self.reply = dict(provider="agentarts", workflow="xuegongzhushou", degraded=False,

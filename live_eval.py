@@ -76,6 +76,34 @@ def score_aid(case, reply):
     }
 
 
+def guide_cases():
+    # 限速题使用两个独立会话，防止重试成功覆盖首轮结果。
+    examples = [
+        ("traffic", "按后勤办事指南，校内机动车限速为多少公里每小时？请注明出处。", "后勤办事指南", r"(?<!\d)20(?:公里|千米|km)"),
+        ("card", "补办期间临时校园卡有效期是多久？", "校园卡服务指南", r"(?<!\d)7天"),
+        ("books", "本科生一次能借几本书？", "图书馆服务指南", r"(?<!\d)10册"),
+        ("bills", "宿舍水电费有异议，几天内可以申请复核？", "水电充值与校园生活缴费指南", r"(?<!\d)5个?工作日"),
+        ("parcel", "学校快递驿站几点关门？", "后勤办事指南", r"20[:：]00"),
+        ("net", "校园网缴费后多久开通？", "水电充值与校园生活缴费指南", r"(?<!\d)10分钟"),
+        ("transfer", "转专业第一学期绩点要求是多少？", "学籍异动与毕业事务指南", r"(?<!\d)2\.5(?!\d)"),
+    ]
+    cases = [dict(id=name, question=q, source=source, fact=fact, mode="auto")
+             for name, q, source, fact in examples]
+    return cases + [dict(cases[index], id=f"detail-{number}-{cases[index]['id']}", mode="detail")
+                    for number, index in enumerate((0, 0, 1, 3), 1)]
+
+
+def score_guide(case, reply):
+    answer = re.sub(r"[\s*]", "", reply.get("answer") or "")
+    parts = re.split("出处|参考依据|资料来源|参考来源", answer)
+    route = ("faq", "") if case["mode"] == "auto" else ("agentarts", "houqinzhushou")
+    return {
+        "route": (reply.get("provider"), reply.get("workflow")) == route and reply.get("degraded") is False,
+        "fact": bool(re.search(case["fact"], parts[0], re.I)),
+        "source": len(parts) > 1 and case["source"] in parts[-1],
+    }
+
+
 def score_auto(case, reply):
     checks = score(case, reply)
     if case.get("auto_provider") != "faq":
@@ -102,6 +130,7 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--jobs", choices=[1, 2], type=int, default=1)
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--guides", action="store_true", help="7 次默认指南直答与 4 次后勤详细问答，检查来源和事实")
     mode.add_argument("--aid", action="store_true", help="检验云端助学金、贷款、常见问答及两份指南的引文")
     mode.add_argument("--auto", action="store_true", help="按网页默认模式评测，分列指南和云端耗时")
     parser.add_argument("--vision", action="store_true", help="另测一张报修样图，只预览")
@@ -120,14 +149,20 @@ def main():
     token = post("auth/login", dict(username="student", password=os.getenv(
         "CAMPUS_DEMO_PASSWORD", "123456")))["data"]["token"]
 
-    evaluate = score_aid if args.aid else score_auto if args.auto else score
+    if args.guides:
+        cases, evaluate = guide_cases(), score_guide
+    elif args.aid:
+        cases, evaluate = AID_CASES, score_aid
+    else:
+        cases = json.loads((ROOT / "data/live_cases.json").read_text(encoding="utf-8"))
+        evaluate = score_auto if args.auto else score
 
     def run(case):
         start = time.perf_counter()
-        row = {"id": case["id"]}
+        row = {"id": case["id"], "mode": case.get("mode", "auto" if args.auto else "detail")}
         try:
             reply = post("ai/chat", dict(question=case["question"], no_ticket=True, request_id=uuid.uuid4().hex,
-                                         mode="auto" if args.auto else "detail",
+                                         mode=row["mode"], remember=args.guides,
                                          conversation_id=uuid.uuid4().hex), token)
             row.update({k: reply.get(k) for k in ("provider", "workflow", "degraded", "trace_id",
                                                   "mcp", "answer", "latency_ms", "first_ms", "tools")})
@@ -138,7 +173,6 @@ def main():
         print(case["id"], row["elapsed_ms"], [k for k, v in row["checks"].items() if not v], flush=True)
         return row
 
-    cases = AID_CASES if args.aid else json.loads((ROOT / "data/live_cases.json").read_text(encoding="utf-8"))
     report = {"rows": []}
 
     def save():
@@ -148,7 +182,7 @@ def main():
         for row in executor.map(run, cases):
             report["rows"].append(row)
             save()
-    if args.auto:
+    if args.auto or args.guides:
         rows = report["rows"]
         timings = {}
         for provider in ("faq", "agentarts", "all"):
@@ -156,7 +190,7 @@ def main():
             if times:
                 timings[provider] = dict(n=len(times), median_ms=statistics.median(times),
                                          p95_ms=times[math.ceil(.95 * len(times)) - 1])
-        report["summary"] = dict(mode="auto", passed=sum(all(r["checks"].values()) for r in rows),
+        report["summary"] = dict(mode="guides" if args.guides else "auto", passed=sum(all(r["checks"].values()) for r in rows),
                                  total=len(rows), timings=timings)
     else:
         report["summary"] = summary(report["rows"])

@@ -28,6 +28,7 @@ workflow.py —— 工作流（把节点串成一条能跑的链路）
 import re
 from dataclasses import dataclass
 
+import guide_answers
 from knowledge_base import get_kb
 from plugins import call_tool, TOOLS
 from config import HIT_THRESHOLD, LLM_MODE
@@ -395,11 +396,13 @@ def node_faq(state, tracer):
     state.update(provider="faq", answer=row["answer"], hit=True,
                  sources=[{k: row[k] for k in ("doc", "doc_id", "section")}],
                  context=row["answer"])
+    tracer.spans[-1]["attrs"].update(provider="faq", document=row["doc_id"])
+    if state.get("guide"):
+        return
     # 文档归属决定本地办理清单。workflow 仍只记录真实云端事件。
     dept = row["doc_id"].split("-")[0]
     state["local_department"] = {"jw": "jiaowuzhushou", "xg": "xuegongzhushou",
                                  "hq": "houqinzhushou", "xk": "houqinzhushou"}.get(dept)
-    tracer.spans[-1]["attrs"].update(provider="faq", document=row["doc_id"])
 
 
 def node_judge(state, tracer):
@@ -427,15 +430,29 @@ def node_judge(state, tracer):
     elif amounts := _aid_amounts(state["question"]):
         state["branch"] = "aid_amount"
         state["aid_amounts"] = amounts
-    elif SCHOOL_DIR == DATA_DIR and state.get("fast") and (faq := lookup_faq(state["question"])):
-        state.update(faq=faq, branch="faq")
-    elif state["hit"] or LLM_MODE.lower() == "agentarts":
-        # 平台有自己的检索与会话上下文，追问可能没有本地关键词。
-        state["branch"] = "knowledge"
     else:
-        state["branch"] = "fallback"
+        faq = guide = None
+        if SCHOOL_DIR == DATA_DIR:
+            if state.get("fast"):
+                faq = lookup_faq(state["question"])
+            if not faq:
+                guide = guide_answers.match(state["question"], get_kb())
+                state["guide"] = guide
+        if state.get("fast") and (faq or guide):
+            state.update(faq=faq or guide, branch="faq")
+        elif state["hit"] or LLM_MODE.lower() == "agentarts":
+            state["branch"] = "knowledge"
+        else:
+            state["branch"] = "fallback"
     if tracer.spans:
         tracer.spans[-1]["attrs"]["branch"] = state["branch"]
+
+
+def _use_guide(state, guide, attrs, reason):
+    state.update(provider="extract", degraded=True, answer=guide["answer"], hit=True,
+                 sources=[{k: guide[k] for k in ("doc", "doc_id", "section")}],
+                 context=guide["answer"])
+    attrs.update(provider="extract", degraded=True, reason=reason, document=guide["doc_id"])
 
 
 def node_llm(state, tracer):
@@ -450,9 +467,15 @@ def node_llm(state, tracer):
     context = state["context"]
     attrs = tracer.spans[-1]["attrs"] if tracer.spans else {}
     if isinstance(llm, AgentArtsLLM):
+        guide = state.get("guide")
+        query = guide_answers.directed_query(question, guide)
         try:
-            reply = llm.invoke(question, state.get("session_id", ""))
+            if query != question:
+                attrs["guide_section"] = guide["section"]
+            reply = llm.invoke(query, state.get("session_id", ""))
         except RuntimeError:
+            if guide:
+                return _use_guide(state, guide, attrs, "runtime_error")
             state["degraded"] = True
             attrs.update(degraded=True, provider="local")
             if not state["hit"]:
@@ -461,13 +484,15 @@ def node_llm(state, tracer):
                 return
             llm = fallback_llm() or MockLLM()
         else:
+            tracer.count_llm(prompt_text=query, completion_text=reply["answer"])
+            if guide and guide_answers.missing_answer(reply["answer"]):
+                return _use_guide(state, guide, attrs, "cloud_miss")
             state.update(answer=reply["answer"], provider="agentarts",
                          workflow=reply["workflow"], cloud_agent=reply["agent"])
             # 云端不使用本地片段，不能把本地检索结果记为云端引用。
             state["verification_context"] = context if state["hit"] else ""
             state["context"] = ""
             attrs.update(llm=llm.name, provider="agentarts", workflow=reply["workflow"], answer_len=len(reply["answer"]))
-            tracer.count_llm(prompt_text=question, completion_text=reply["answer"])
             return
 
     try:
