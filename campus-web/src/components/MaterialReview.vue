@@ -32,7 +32,7 @@
         <button type="button" :disabled="busy || !page.boxes.length" @click="page.boxes.pop(); invalidate()">撤销遮挡</button>
       </div>
       <p v-if="page.warning" class="warn">{{ page.warning }}</p>
-      <p v-if="page.review">{{ page.review.message }}
+      <p v-if="page.review"><TypewriterText :text="page.review.message" />
         <span v-if="page.review.missing?.length">未识别 · {{ page.review.missing.join('、') }}</span>
       </p>
     </div>
@@ -56,6 +56,7 @@
 </template>
 
 <script setup>
+import TypewriterText from '@/components/TypewriterText.vue'
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { reviewMaterial } from '@/api'
 import { renderPage, quality } from '@/utils/materialPages'

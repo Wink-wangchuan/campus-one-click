@@ -29,7 +29,7 @@
             <div class="bubble user">{{ turn.query }}</div>
             <LabWiseEntry v-if="turn.lab" :direct="turn.lab === 'open'" />
             <div v-else-if="turn.results.length" class="bubble bot">
-              <p class="bot-lead">为你匹配到 {{ turn.results.length }} 个事项：</p>
+              <p class="bot-lead"><TypewriterText :text="'为你匹配到 ' + turn.results.length + ' 个事项'" /></p>
               <div class="match-list">
                 <div
                   v-for="m in turn.results"
@@ -51,6 +51,7 @@
               </div>
             </div>
             <div v-else class="bubble bot">
+              <p><TypewriterText text="没有找到直接匹配的事项，可以换个说法继续咨询。" /></p>
               <el-button text type="primary" @click="askCampus(userStore, router, turn.query)">继续向校园助手咨询</el-button> 或到
               <span class="link" @click="router.push('/services')">办事大厅</span> 浏览全部事项。
             </div>
@@ -107,6 +108,7 @@
 </template>
 
 <script setup>
+import TypewriterText from '@/components/TypewriterText.vue'
 import { askCampus, formHints, isQuestion } from '@/utils/intent'
 import { computed, nextTick, ref } from 'vue'
 import { useRouter } from 'vue-router'

@@ -70,13 +70,13 @@
         </div>
         <template v-else>
           <div v-if="user.isStudent && result.recommendations" class="pin">
-            <b>{{ result.recommendations.next }}</b>
+            <b><TypewriterText :text="result.recommendations.next" /></b>
             <p>仅在本页签保留推荐摘要。刷新、退出或主动移除后清空。</p>
             <el-button size="small" plain type="primary" @click="pin">在工作台查看本次推荐</el-button>
           </div>
           <aside v-for="c in result.conflicts" :key="c.a + c.b">
             <b>同一学年请留意</b>
-            <p>{{ c.message }}</p><small>{{ c.source }}</small>
+            <p><TypewriterText quiet :text="c.message" /></p><small>{{ c.source }}</small>
           </aside>
           <p v-if="!items.length">暂未匹配到规则，请检查项目或咨询学校。</p>
           <article v-for="item in items" :key="item.name">
@@ -85,7 +85,7 @@
               <el-tag :type="item.type" round>{{ item.label }}</el-tag>
             </header>
             <strong v-if="item.amount && item.amount !== '—'">{{ item.amount }}</strong>
-            <p v-for="line in item.unmet" :key="line" class="gap">{{ line }}</p>
+            <p v-for="line in item.unmet" :key="line" class="gap"><TypewriterText quiet :text="line" /></p>
             <div v-if="item.missing_fields.length" class="fill">
               请补充
               <button v-for="key in item.missing_fields" :key="key" @click="focusField(key)">
@@ -94,12 +94,12 @@
             </div>
             <details v-if="item.met.length" :open="items.length === 1">
               <summary>已符合 {{ item.met.length }} 条条件</summary>
-              <p v-for="line in item.met" :key="line">✓ {{ line }}</p>
+              <p v-for="line in item.met" :key="line">✓ <TypewriterText quiet :text="line" /></p>
             </details>
             <div v-if="item.status === 'eligible'" class="ready">
               <b>办理材料</b>
-              <p>{{ item.materials.join('、') }}</p>
-              <p>{{ item.deadline }}</p>
+              <p><TypewriterText quiet :text="item.materials.join('、')" /></p>
+              <p><TypewriterText quiet :text="item.deadline" /></p>
               <el-button v-if="user.isStudent && topics.slice(2,5).includes(item.name)" type="primary" plain
                 size="small" @click="apply(item)">填写申请</el-button>
             </div>
@@ -113,6 +113,7 @@
 </template>
 
 <script setup>
+import TypewriterText from '@/components/TypewriterText.vue'
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import MaterialReview from '@/components/MaterialReview.vue'
 import { useUserStore } from '@/store/user'

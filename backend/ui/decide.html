@@ -49,7 +49,8 @@
 <div id="toastHost" class="toast-host"></div>
 
 <script src="assets/ui.js"></script>
-<script>
+<script type="module">
+import { typeAnswer } from './assets/typewriter.js'
 (function () {
   'use strict';
   var M = window.Mist;
@@ -201,13 +202,15 @@
 
     if (data.answer) {
       html += '<div class="letter-section"><h3>完整建议</h3>' +
-        '<div class="result-card"><div class="desc" style="white-space:pre-wrap">' +
+        '<div class="result-card"><div class="desc ai-answer" style="white-space:pre-wrap">' +
         M.esc(data.answer) + '</div></div></div>';
     }
 
     html += '<div class="note">以上为资格预判，最终以学校认定为准。</div>';
     html += '</div>';
     document.getElementById('resultBox').innerHTML = html;
+    const suggestion = resultBox.querySelector('.ai-answer');
+    if (suggestion) typeAnswer(suggestion);
     document.getElementById('resultHint').textContent = '已生成 · 可复核';
   }
 

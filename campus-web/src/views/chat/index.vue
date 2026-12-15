@@ -33,10 +33,10 @@
           </div>
         </div>
 
-        <div v-for="(msg, idx) in messages" :key="idx" class="msg" :class="msg.role">
+        <div v-for="(msg, idx) in messages" :key="msg.id || idx" class="msg" :class="msg.role">
           <span v-if="msg.role === 'bot'" class="bot-avatar"><el-icon><ChatDotRound /></el-icon></span>
           <div class="msg-body">
-            <LabWiseEntry v-if="msg.lab" :direct="msg.lab === 'open'" />
+            <LabWiseEntry v-if="msg.lab" @advance="followAnswer" :direct="msg.lab === 'open'" />
             <div v-if="msg.part" class="part">{{ msg.part }}</div>
             <div v-if="msg.origin" class="origin">
               <strong>{{ msg.origin }}</strong>
@@ -47,8 +47,12 @@
             <div v-if="msg.continued" class="context">沿用上文 · {{ msg.continued }}</div>
             <ProcessSteps :steps="msg.steps" :first="msg.first" :trace="msg.trace" :department="msg.department" />
             <PolicyAnswer v-if="msg.decision?.details" :result="msg.decision" :can-apply="!!awardService"
-              @apply="award => openApply(awardService, { award })" />
-            <div v-else-if="msg.text" class="bubble">{{ msg.text }}</div>
+              @advance="followAnswer" @apply="award => openApply(awardService, { award })" />
+            <div v-else-if="msg.text" class="bubble">
+              <TypewriterText v-if="msg.role === 'bot' && !msg.retry" :text="msg.text"
+                :pending="msg.pending" skippable @advance="followAnswer" />
+              <template v-else>{{ msg.text }}</template>
+            </div>
             <div v-if="msg.degraded" class="notice">{{ msg.refs?.length ? "云端未能给出有效答复，已改用校内指南。" : "暂时无法取得云端答复，请稍后重试。" }}</div>
             <details v-if="msg.refs?.length" class="refs" @toggle="scrollIfLast(idx)">
               <summary>查阅依据 · {{ msg.refs.length }} 个小节</summary>
@@ -61,7 +65,7 @@
               <el-button v-for="choice in msg.choices" :key="choice.code" size="small"
                 @click="openApply(choice)">{{ choice.name }}</el-button>
             </div>
-            <div v-if="msg.role === 'bot' && !msg.lab" class="actions next">
+            <div v-if="msg.role === 'bot' && !msg.lab && !msg.pending" class="actions next">
               <el-button v-if="msg.topic && !['图书馆', '毕业'].includes(msg.topic) && idx === messages.length - 1 && !loading && !msg.degraded"
                 size="small" @click="send('需要哪些材料？')">追问办理材料</el-button>
               <el-button v-if="msg.expand" size="small" :disabled="loading" @click="send(msg.expand, 'detail')">请 AgentArts 详细解答</el-button>
@@ -82,16 +86,16 @@
         </div>
         <div v-if="loading && preview" class="preview">
           <b>先看校内指南</b> · {{ preview.title }} · {{ preview.section }}
-          <p>{{ preview.text }}</p>
+          <p><TypewriterText :text="preview.text" @advance="followAnswer" /></p>
         </div>
-        <div v-if="loading && partial" class="preview stream"><b>AgentArts 正在回答 · 请以最终结果为准</b><p>{{ partial }}</p></div>
         <ProcessSteps v-if="loading" :steps="liveSteps" live />
         <div v-if="loading" class="msg bot pending">
-          <span class="bot-avatar"><el-icon><ChatDotRound /></el-icon></span>
-          <div class="bubble typing">
+          <span v-if="!streaming" class="bot-avatar"><el-icon><ChatDotRound /></el-icon></span>
+          <div v-if="!streaming" class="bubble typing">
             <i></i><i></i><i></i>
             <span>{{ elapsed < 15 ? '正在处理' : '仍在等待回答' }} · {{ elapsed }} 秒</span>
           </div>
+          <span v-else>正在接收回答 · {{ elapsed }} 秒</span>
           <button class="cancel" @click="stopWaiting">{{ preview ? '保留摘录并停止等待' : '停止等待' }}</button>
         </div>
       </div>
@@ -112,11 +116,12 @@
 </template>
 
 <script setup>
-import { nextTick, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import PolicyAnswer from './PolicyAnswer.vue'
 import { formHints } from '@/utils/intent'
 import { chatConditions } from '@/api'
+import TypewriterText from '@/components/TypewriterText.vue'
 import ProcessSteps from './ProcessSteps.vue'
 import { chatProgress, clearChat, aiChat, health, listServices, kbSearch } from '@/api'
 import { useUserStore } from '@/store/user'
@@ -140,7 +145,6 @@ const inputRef = ref()
 const elapsed = ref(0)
 const current = ref(null)
 const applyVisible = ref(false)
-const partial = ref('')
 const awardService = ref(null)
 let catalog = []
 async function continueDecision(msg) {
@@ -203,11 +207,15 @@ function nextStep(res, q) {
   return { link: ['/knowledge', '查看办事指南'] }
 }
 
+function plainAnswer(text) {
+  return text.trim().replace(/\*\*([^*\n]+)\*\*/g, '$1')
+}
+
 function formatAnswer(res, q) {
   const origins = { faq: '校内指南直答', policy: '资助政策库', agentarts: '华为云 AgentArts', model: '指南问答', extract: '本地指南摘录', local: '校内服务' }
   const sources = res.provider === 'agentarts' ? [] : (res.sources || [])
   const refs = [...new Set(sources.map(s => [s.doc, s.section].filter(Boolean).join(' · ')))]
-  const text = (res.answer_body || res.answer).replace(/\*\*([^*\n]+)\*\*/g, '$1')
+  const text = plainAnswer(res.answer_body || res.answer)
   return {
     department: ({ jiaowuzhushou: '教务助手', xuegongzhushou: '学工助手', houqinzhushou: '后勤助手' })[res.workflow],
     first: res.first_ms, trace: res.trace_id, decision: res.decision, handoff: res.handoff,
@@ -227,6 +235,12 @@ async function scrollBottom() {
   if (el) el.scrollTop = el.scrollHeight
 }
 
+// 在 Vue 更新字形之前检查阅读位置，向上翻阅历史时不抢滚动条。
+function followAnswer() {
+  const el = listRef.value
+  if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 54) scrollBottom()
+}
+
 function scrollIfLast(idx) {
   if (idx === messages.value.length - 1) scrollBottom()
 }
@@ -238,34 +252,62 @@ function onEnter(event) {
 }
 
 const liveSteps = ref([])
-let pollTimer
+const streaming = computed(() => messages.value.some(msg => msg.pending))
 function resetContext() {
   clearChat(conversationId).catch(() => {})
   conversationId = newId()
 }
 
-async function poll(id, request) {
-  if (active !== request) return
+// 每个分项有独立请求号。轮询得到的累计正文与最终回复复用同一个气泡。
+function publish(task, answer) {
+  const list = messages.value
+  const index = list.findIndex(msg => msg.id === task.id)
+  const part = task.name ? task.name + ' · ' + task.text : undefined
+  const item = { ...answer, id: task.id, part }
+  if (index >= 0) list.splice(index, 1, item)
+  else {
+    const position = group.value.indexOf(task)
+    const later = position < 0 ? [] : group.value.slice(position + 1)
+    const next = list.findIndex(msg => later.some(t => t.id && t.id === msg.id))
+    list.splice(next < 0 ? list.length : next, 0, item)
+  }
+  followAnswer()
+}
+
+async function requestAnswer(task, payload, request) {
+  let timerId, finished = false, last = ''
+  const valid = () => !finished && active === request && !request.signal.aborted
+  async function poll() {
+    if (!valid()) return
+    try {
+      const { steps, text } = await chatProgress(task.id, request.signal)
+      if (!valid()) return
+      if (text && text !== last) {
+        last = text
+        task.status = '正在输出'
+        preview.value = null
+        publish(task, { role: 'bot', text: plainAnswer(text), pending: true, origin: 'AgentArts 正在回答' })
+      }
+      if (!task.name && steps?.length) {
+        if (steps.length !== liveSteps.value.length) followAnswer()
+        liveSteps.value = steps
+      }
+    } catch { /* 暂时无法读取进度，最终响应仍可正常返回 */ }
+    if (valid()) timerId = setTimeout(poll, last ? 400 : elapsed.value >= 20 ? 1800 : 950)
+  }
+  timerId = setTimeout(poll, 400)
   try {
-    const { steps, text } = await chatProgress(id, request.signal)
-    if (active !== request) return
-    if (text && text !== partial.value) {
-      partial.value = text
-      scrollBottom()
-    }
-    if (steps?.length) {
-      const added = steps.length !== liveSteps.value.length
-      liveSteps.value = steps
-      if (added) scrollBottom()
-    }
-  } catch { /* 单次进度请求失败不影响正文返回 */ }
-  if (active === request && !request.signal.aborted) {
-    pollTimer = setTimeout(() => poll(id, request), elapsed.value >= 20 && !partial.value ? 3000 : 1400)
+    const response = await aiChat({ ...payload, question: task.text, no_ticket: true,
+      request_id: task.id }, request.signal)
+    if (!response?.answer) throw new Error('empty')
+    return response
+  } finally {
+    finished = true
+    clearTimeout(timerId)
   }
 }
 
 function cancelRequest() {
-  clearTimeout(pollTimer)
   active?.abort()
   active = null
   clearInterval(timer)
@@ -283,6 +325,7 @@ function stoppedReply(retry, part) {
 
 function stopWaiting() {
   cancelRequest()
+  messages.value = messages.value.filter(msg => !msg.pending)
   resetContext()
   if (group.value.length) {
     // 已完成的分项留在原位，只重试尚未返回的问题。
@@ -315,7 +358,7 @@ async function previewGuide(q, request) {
     const cached = previews.get(topic)
     const result = cached && cached.until > Date.now() ? cached.value : await kbSearch({ q: topic, k: 5 })
     if (cached?.value !== result) previews.set(topic, { value: result, until: Date.now() + 60000 })
-    if (request !== active || request.signal.aborted) return
+    if (request !== active || request.signal.aborted || messages.value.at(-1)?.pending) return
     const chunk = result.chunks?.find(c => c.section.includes(topic) && c.text.includes(topic))
     if (!chunk) return
     const sentences = chunk.text.split(/(?<=。)/)
@@ -324,7 +367,7 @@ async function previewGuide(q, request) {
     const sentence = sentences.find(s => focus.test(s)) || sentences.find(s => s.includes(topic))
     if (!sentence) return
     preview.value = { title: chunk.title, section: chunk.section, text: sentence.trim() }
-    scrollBottom()
+    followAnswer()
   } catch { /* 预览不可用时保留正常问答 */ }
 }
 
@@ -342,7 +385,7 @@ function splitQuestions(q) {
   for (const text of parts) {
     const match = departments.filter(([,re]) => re.test(text))
     if (match.length !== 1 || text.length < 5) return []
-    tasks.push({ name: match[0][0], text, status: '查询中' })
+    tasks.push({ id: newId(), name: match[0][0], text, status: '查询中' })
   }
   return new Set(tasks.map(t => t.name)).size === tasks.length ? tasks : []
 }
@@ -350,13 +393,10 @@ function splitQuestions(q) {
 async function collaborate(tasks, request) {
   resetContext()
   group.value = tasks
-  const start = messages.value.length
-  await Promise.all(group.value.map(async (task, index, list) => {
+  await Promise.all(group.value.map(async task => {
     let answer
     try {
-      const response = await aiChat({ question: task.text, mode: 'auto', request_id: newId(),
-        no_ticket: true, conversation_id: newId() }, request.signal)
-      if (!response?.answer) throw new Error('empty')
+      const response = await requestAnswer(task, { mode: 'auto', conversation_id: newId() }, request)
       answer = formatAnswer(response, task.text)
     } catch {
       answer = { role: 'bot', retry: task.text, text: '本项未取得答复，可以单独重试。' }
@@ -364,9 +404,7 @@ async function collaborate(tasks, request) {
     if (active !== request || request.signal.aborted) return
     task.done = true
     task.status = answer.retry ? '待重试' : '已返回'
-    const before = list.slice(0, index).filter(t => t.done).length
-    messages.value.splice(start + before, 0, { ...answer, part: task.name + ' · ' + task.text })
-    scrollBottom()
+    publish(task, answer)
   }))
 }
 
@@ -391,27 +429,23 @@ async function send(preset, mode = 'auto') {
   active = request
   group.value = []
   preview.value = null
+  const task = { id: newId(), text: q }
   const previewTimer = setTimeout(() => {
     if (active === request) previewGuide(q, request)
   }, 600)
   scrollBottom()
   try {
     liveSteps.value = []
-    partial.value = ''
     const tasks = mode === 'auto' ? splitQuestions(q) : []
     if (tasks.length) {
       clearTimeout(previewTimer)
       await collaborate(tasks, request)
       return
     }
-    const id = newId()
-    pollTimer = setTimeout(() => poll(id, request), 450)
-    const res = await aiChat({ question: q, mode, conversation_id: conversationId,
-      request_id: id, remember: true, no_ticket: true }, request.signal)
+    const res = await requestAnswer(task, { mode, conversation_id: conversationId, remember: true }, request)
     if (request.signal.aborted) return
-    if (!res?.answer) throw new Error('empty')
     aiUp.value = true
-    messages.value.push(formatAnswer(res, q))
+    publish(task, formatAnswer(res, q))
     if (res.degraded) resetContext()
   } catch {
     if (request.signal.aborted) return
@@ -423,15 +457,14 @@ async function send(preset, mode = 'auto') {
       const { title, section, text } = preview.value
       Object.assign(failure, { origin: '校内指南摘录 · 云端暂未返回', text, refs: [title + ' · ' + section] })
     }
-    messages.value.push(failure)
+    publish(task, failure)
   } finally {
     clearTimeout(previewTimer)
     if (active === request) {
-      clearTimeout(pollTimer)
       clearInterval(timer)
       active = null
       loading.value = false
-      scrollBottom()
+      followAnswer()
     }
   }
 }

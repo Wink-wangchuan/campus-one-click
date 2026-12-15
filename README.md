@@ -35,6 +35,7 @@
 python -m unittest discover -s backend/tests
 python -c "from backend.regression import run; r=run(); print(r['通过数'], r['用例数'], r['按类别通过率'])"
 python backend/tests/browser_regression.py
+node --test campus-web/tests/*.test.js
 ```
 
 ## 一、四类角色，四套工作台
@@ -93,6 +94,7 @@ python backend/tests/browser_regression.py
 - **应用侧 MCP** 使用只读 stdio 会话。应用按 AgentArts 返回的工作流调用 `plan_service`，结合校内启用目录展示办理清单。资格问答调用 `evaluate_policy`，工具不可用时回到同一套规则。报修写入和个人工单查询保留在原有业务接口。
 - **多模态**：材料与故障照片走服务器本地 Ollama + `deepseek-v4-pro-qwen3.5-9b`（9.2B / Q4_K_M）推理，图片不出内网；主模型超时或输出无法解析时自动改用 `qwen3-vl-8b` 兜底，仍失败才降级为「关键词判断 + 强制人工确认」；置信度低于 0.7 不自动建单；
 - **视觉基线测试**：`vl_bench.py` 可从公开数据集（建筑缺陷 / 门锁 / 校园室内）拉真实样本，逐张对照「类型 / 置信度 / 是否需确认」，用于换模型或改提示词后的回归验证；
+- **逐字显示回答** 校园问答在收到 AgentArts 完整句子后就在原气泡中续写，跨部门问题分别显示。一次性返回的回答从收到结果时开始逐字显示。点击「显示全文」可跳过已返回正文的动画。系统开启「减少动态效果」时直接显示。智能办事、资格判定、材料预审、拍照报修和独立演示页共用 `backend/ui/assets/typewriter.js`，构建前端时请保留该文件。
 - **文本问答**支持华为云 AgentArts 多智能体运行时、OpenAI 兼容模型和本地指南摘录。实际来源见每条回答及管理员的「最近调用链」。
 - **评估与观测**：20 条评测集（正向 / 边界 / 对抗 / 安全合规）× 10 类评估器，Trace / Token 成本从数据库计算。
 

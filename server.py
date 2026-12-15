@@ -98,6 +98,10 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self._send(404, "演示页面不存在".encode("utf-8"), "text/plain; charset=utf-8")
 
+        elif path == "/assets/typewriter.js":
+            with open(os.path.join(BASE_DIR, "backend", "ui", "assets", "typewriter.js"), "rb") as asset:
+                self._send(200, asset.read(), "text/javascript; charset=utf-8")
+
         elif path == "/api/health":
             # 健康检查：上线后给监控用的
             self._json({"status": "ok", "llm": llm_mode_desc()})

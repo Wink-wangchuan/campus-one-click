@@ -5,15 +5,17 @@
       <strong>实验室机房预约</strong>
       <span>LabWise</span>
     </div>
-    <p>在 LabWise 查看空闲机房，选择使用时段并提交预约。预约结果以 LabWise 为准。</p>
+    <p><TypewriterText @advance="$emit('advance')" text="在 LabWise 查看空闲机房，选择使用时段并提交预约。预约结果以 LabWise 为准。" /></p>
     <a v-bind="labLink">前往 LabWise <el-icon><TopRight /></el-icon></a>
     <small>{{ direct ? '若未自动打开，请点击链接' : '在新标签页打开' }}</small>
   </div>
 </template>
 
 <script setup>
+import TypewriterText from '@/components/TypewriterText.vue'
 import { labLink } from '@/utils/labwise'
 
+defineEmits(['advance'])
 defineProps({ direct: Boolean })
 </script>
 

@@ -33,6 +33,14 @@ def main():
                 if "场地" in q
                 else "xuegongzhushou" if "奖学金" in q else "jiaowuzhushou"
             )
+            if "分段演示" in q:
+                for piece in ("这是**第一段**回答，金额为 2350 元。", "第二段补充了办理依据。", "最后一段包含 👩‍💻 和百分比 12.5%。"):
+                    event = dict(event="message", data=dict(text=piece))
+                    self.wfile.write(("data: " + json.dumps(event) + "\n\n").encode())
+                    self.wfile.flush()
+                    if not piece.startswith("最后"):
+                        time.sleep(1.6)
+                return
             for e in [
                 dict(event="workflow_start", data=dict(workflow_name=route)),
                 dict(event="message", data=dict(text="测试回答。")),
@@ -137,11 +145,36 @@ def main():
                 expect(page.locator(".part")).to_have_count(2)
                 expect(page.locator(".part").first).to_contain_text("教务")
                 page.get_by_text("新对话").click()
+                ask("分段演示")
+                stream = page.locator(".msg.bot .answer-text")
+                expect(stream).to_contain_text("第一段回答")
+                expect(page.locator(".origin")).to_contain_text("正在回答")
+                first_node = stream.element_handle()
+                expect(stream).to_contain_text("第二段补充")
+                expect(stream).to_have_text("这是第一段回答，金额为 2350 元。第二段补充了办理依据。最后一段包含 👩‍💻 和百分比 12.5%。")
+                assert first_node.evaluate("el => el.isConnected")
+                expect(page.locator(".msg.bot .bubble")).to_have_count(1)
+                page.get_by_text("新对话").click()
+                ask("分段演示，测试中止")
+                expect(stream).to_contain_text("第一段回答")
+                page.get_by_role("button", name="停止等待", exact=True).click()
+                expect(stream).to_have_count(0)
+                expect(page.locator(".bot .bubble")).to_contain_text("已停止等待")
+                expect(page.locator(".msg.bot .bubble")).to_have_count(1)
+                page.get_by_text("新对话").click()
                 ask("按后勤办事指南，校内机动车限速为多少公里每小时？请注明出处。")
+                page.get_by_role("button", name="显示全文", exact=True).click(timeout=3000)
+                expect(page.locator(".answer-text")).to_have_attribute("aria-busy","false")
                 expect(page.locator(".origin")).to_contain_text("校内指南直答")
                 expect(page.locator(".bot .bubble")).to_contain_text("20 公里/小时")
                 page.locator(".refs summary").click()
                 expect(page.locator(".refs")).to_contain_text("校园交通")
+                page.get_by_text("新对话").click()
+                page.emulate_media(reduced_motion="reduce")
+                ask("校内机动车限速多少？")
+                expect(page.locator(".answer-text")).to_contain_text("禁止鸣笛")
+                expect(page.locator(".answer-text.writing")).to_have_count(0)
+                page.emulate_media(reduced_motion="no-preference")
                 page.get_by_text("新对话").click()
                 ask("等待，场地预约需要提前多久提交？请假三天谁批？")
                 expect(page.locator(".part")).to_have_count(1)

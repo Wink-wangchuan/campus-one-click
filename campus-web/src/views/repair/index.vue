@@ -77,7 +77,7 @@
           </div>
           <div v-else-if="vision && !isVision" class="notice warn">
             <strong>{{ sample ? '暂时无法识别示例' : '照片已上传，请手动填写' }}</strong>
-            <p>视觉模型暂不可用，本次未读图。{{ !sample && vision.fault_type !== '其他' ? vision.reason + '。' : '' }}</p>
+            <p>视觉模型暂不可用，本次未读图。<TypewriterText v-if="!sample && vision.fault_type !== '其他'" :text="vision.reason" /></p>
             <button v-if="sample" class="link" @click="recognize">重新识别</button>
           </div>
           <div v-else-if="isVision" class="notice" :class="{ warn: uncertain }">
@@ -88,7 +88,7 @@
             <div class="tags">
               <b>{{ vision.fault_type }}</b><b :class="{ urgent: vision.urgency === '紧急' }">{{ vision.urgency }}</b>
             </div>
-            <p>{{ vision.reason }}</p>
+            <p><TypewriterText :text="vision.reason" /></p>
             <p v-if="uncertain">照片中的故障不够明确，未自动填写。请补充描述或换一张近照。</p>
             <p v-else-if="sample">示例仅预填空白项，退出后会清除自动填写的内容。</p>
             <p v-else>请按现场情况核对报修信息。</p>
@@ -164,6 +164,7 @@
 </template>
 
 <script setup>
+import TypewriterText from '@/components/TypewriterText.vue'
 import { computed, onMounted, onBeforeUnmount, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'

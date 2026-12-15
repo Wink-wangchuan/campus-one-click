@@ -16,7 +16,9 @@ run_demo.py —— 一键演示脚本（不用启动网页也能看到完整效�
 
 import io
 import os
+import re
 import sys
+import time
 
 # Windows 控制台默认是 GBK，打印中文/特殊符号可能报错；这里强制用 UTF-8 输出。
 if sys.stdout.encoding and sys.stdout.encoding.lower() not in ("utf-8", "utf8"):
@@ -32,6 +34,20 @@ from observability import summary, reset
 from plugins import tool_manifest
 
 LINE = "=" * 72
+
+
+def print_answer(answer):
+    """终端演示逐字输出，重定向到文件或自动评测时直接打印。"""
+    text = "    " + answer.replace("\n", "\n    ")
+    if not sys.stdout.isatty():
+        print(text)
+        return
+    units = re.findall(r"\d+(?:[.:：,/-]\d+)*[%％]?|.", text, re.S)
+    delay = min(0.028, 3 / len(units))
+    for unit in units:
+        print(unit, end="", flush=True)
+        time.sleep(delay)
+    print()
 
 
 def step(n, title):
@@ -93,8 +109,7 @@ def main():
             attrs = "，".join(f"{k}={v}" for k, v in s["attrs"].items())
             print(f"    - {s['name']:<8} {s['ms']:>7.2f}ms  {attrs}")
         print("  回答：")
-        for line in resp["answer"].split("\n"):
-            print("    " + line)
+        print_answer(resp["answer"])
         if resp["sources"]:
             print("  引用来源：")
             for i, src in enumerate(resp["sources"], 1):
@@ -110,8 +125,7 @@ def main():
     print(f"  处理者：{resp['agent']}｜分支：{resp['branch']}｜工具：{resp['tools'] or '无（等确认）'}")
     print(f"  图像理解结果：{resp['vision']}")
     print("  回答：")
-    for line in resp["answer"].split("\n"):
-        print("    " + line)
+    print_answer(resp["answer"])
 
     print("\n  【场景二】接入视觉模型后（此处用测试开关模拟高置信度）：识别 → 自助方案 → 自动建单")
     set_force_confidence(0.92)     # 仅演示用：模拟视觉模型给出高置信度
@@ -119,8 +133,7 @@ def main():
     set_force_confidence(None)
     print(f"  处理者：{resp['agent']}｜分支：{resp['branch']}｜工具：{resp['tools']}")
     print("  回答：")
-    for line in resp["answer"].split("\n"):
-        print("    " + line)
+    print_answer(resp["answer"])
 
     # ---------------- 步骤 2c：资助资格决策（"能算"） ----------------
     step("2c", "资助资格决策演示（规则推理 → 资格 / 差距 / 材料 / 时间线，逐条带出处）")
@@ -130,8 +143,7 @@ def main():
     resp = router.answer("我这种情况能申请哪些资助？", profile=profile)
     print(f"  处理者：{resp['agent']}｜分支：{resp['branch']}｜耗时：{resp['latency_ms']}ms")
     print("  回答：")
-    for line in resp["answer"].split("\n"):
-        print("    " + line)
+    print_answer(resp["answer"])
     print(f"\n  合规检查：观测日志里记录的问题文本 = 「{resp['trace_question']}」"
           f"（已脱敏={resp['trace_masked']}）")
 

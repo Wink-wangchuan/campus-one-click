@@ -3,26 +3,27 @@
     <div v-for="row in rows" :key="row.name" class="policy-row">
       <header><strong>{{ row.name }}</strong><span :class="row.status">{{ labels[row.status] }}</span></header>
       <b v-if="row.amount && row.amount !== '—'">{{ row.amount }}</b>
-      <p v-for="line in row.unmet" :key="line" class="blocked">{{ line }}</p>
-      <p v-if="row.missing.length">请补充 · {{ row.missing.join('、') }}</p>
+      <p v-for="line in row.unmet" :key="line" class="blocked"><TypewriterText quiet :text="line" @advance="$emit('advance')" /></p>
+      <p v-if="row.missing.length"><TypewriterText :text="'请补充 · ' + row.missing.join('、')" @advance="$emit('advance')" /></p>
       <details v-if="row.met.length">
         <summary>已符合 {{ row.met.length }} 条</summary>
         <p v-for="m in row.met" :key="m">✓ {{ m }}</p>
       </details>
-      <p v-if="row.status === 'eligible'">准备材料 · {{ row.materials.join('、') }}</p>
+      <p v-if="row.status === 'eligible'"><TypewriterText :text="'准备材料 · ' + row.materials.join('、')" @advance="$emit('advance')" /></p>
       <small>{{ row.deadline }}</small>
       <small>依据 · {{ row.source }}</small>
       <el-button v-if="row.status === 'eligible' && canApply && awards.includes(row.name)"
         type="primary" plain size="small" @click="$emit('apply', row.name)">填写申请</el-button>
     </div>
-    <p v-for="c in result.conflicts" :key="c.message" class="conflict">{{ c.message }}</p>
+    <p v-for="c in result.conflicts" :key="c.message" class="conflict"><TypewriterText quiet :text="c.message" @advance="$emit('advance')" /></p>
     <small>预审供参考，以当年通知和正式审核为准。</small>
   </section>
 </template>
 <script setup>
+import TypewriterText from '@/components/TypewriterText.vue'
 import { computed } from 'vue'
 const props = defineProps({ result: Object, canApply: Boolean })
-defineEmits(['apply'])
+defineEmits(['apply', 'advance'])
 const awards = ['国家奖学金', '国家励志奖学金', '国家助学金']
 const labels = { eligible: '初步符合', need_info: '需补充', blocked: '暂不符合' }
 const rows = computed(() => Object.keys(labels).flatMap(status =>

@@ -83,7 +83,8 @@
 <input type="file" id="fileInput" accept="image/png,image/jpeg,image/webp" hidden>
 
 <script src="assets/ui.js"></script>
-<script>
+<script type="module">
+import { typeAnswer } from './assets/typewriter.js'
 (function () {
   'use strict';
   var M = window.Mist;
@@ -145,7 +146,7 @@
       '<div class="desc">故障类型：<b>' + M.esc(v.fault_type || '其他') + '</b>　紧急度：' +
       M.esc(v.urgency || '一般') + '　置信度：' + pct + '%</div>' +
       '<div class="meter ' + (v.need_confirm ? 'warn' : '') + '"><span style="width:' + pct + '%"></span></div>' +
-      (v.reason ? '<div class="note">' + M.esc(v.reason) + '</div>' : '') + '</div>';
+      (v.reason ? '<div class="note ai-answer">' + M.esc(v.reason) + '</div>' : '') + '</div>';
   }
 
   function ticketCard(t) {
@@ -243,7 +244,7 @@
         html += ticketCard(resp.ticket);
         resultHint.textContent = '已建单';
       } else {
-        html += '<div class="banner ' + (resp.branch === 'ask_confirm' ? 'warn' : '') + '">' +
+        html += '<div class="banner ai-answer ' + (resp.branch === 'ask_confirm' ? 'warn' : '') + '">' +
           M.esc(resp.answer || '还需要补充信息才能建单。') + '</div>';
         if (resp.branch === 'ask_confirm' && resp.vision && resp.vision.need_confirm) {
           html += '<div class="head-actions" style="margin-top:10px">' +
@@ -252,6 +253,7 @@
         resultHint.textContent = resp.branch === 'ask_confirm' ? '等待确认' : '待补充';
       }
       resultBox.innerHTML = html;
+      resultBox.querySelectorAll('.ai-answer').forEach(el => typeAnswer(el));
       var confirmBtn = document.getElementById('confirmBtn');
       if (confirmBtn) confirmBtn.addEventListener('click', confirmTicket);
       await loadRecent();
@@ -290,19 +292,6 @@
     document.getElementById('dzIcon').innerHTML = M.icon('image');
     steps();
     document.getElementById('submitBtn').innerHTML = '提交报修 ' + M.icon('arrow');
-    try {
-      var health = await M.api('/api/health');
-      var v = (health && health['视觉模型']) || '';
-      var badge = document.getElementById('visionBadge');
-      if (v && v.indexOf('未接入') < 0) {
-        badge.className = 'badge ok';
-        badge.textContent = '本地视觉模型已接入';
-      } else {
-        badge.className = 'badge warn';
-        badge.textContent = '视觉模型未接入 · 人工确认';
-      }
-    } catch (e) { /* 忽略 */ }
-
     dz.addEventListener('click', chooseFile);
     ['dragenter', 'dragover'].forEach(function (n) {
       dz.addEventListener(n, function (e) { e.preventDefault(); dz.classList.add('drag'); });
@@ -333,6 +322,19 @@
       uploadedDraft = null; textDraft = null;
       renderPreview(); steps(); resultHint.textContent = '提交后在这里显示';
     });
+    try {
+      var health = await M.api('/api/health');
+      var v = (health && health['视觉模型']) || '';
+      var badge = document.getElementById('visionBadge');
+      if (v && v.indexOf('未接入') < 0) {
+        badge.className = 'badge ok';
+        badge.textContent = '本地视觉模型已接入';
+      } else {
+        badge.className = 'badge warn';
+        badge.textContent = '视觉模型未接入 · 人工确认';
+      }
+    } catch (e) { /* 忽略 */ }
+
     await loadRecent();
   })();
 })();

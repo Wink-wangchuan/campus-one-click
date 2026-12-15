@@ -69,7 +69,8 @@
 <input type="file" id="fileInput" accept="image/png,image/jpeg,image/webp" hidden>
 
 <script src="assets/ui.js"></script>
-<script>
+<script type="module">
+import { typeAnswer } from './assets/typewriter.js'
 (function () {
   'use strict';
   var M = window.Mist;
@@ -126,7 +127,7 @@
     return div;
   }
 
-  function addBot(resp) {
+  function addBot(resp, stream) {
     var r = resp || {};
     var div = document.createElement('div');
     div.className = 'msg';
@@ -149,7 +150,7 @@
         '照片识别：<b>' + M.esc(v.fault_type || '其他') + '</b> · ' +
         M.esc(v.urgency || '一般') + ' · 置信度 ' + M.pct((Number(v.confidence) || 0) * 100) +
         (v.need_confirm ? ' · 需要你确认后再派单' : '') +
-        (v.reason ? '<br><span class="note">' + M.esc(v.reason) + '</span>' : '') + '</div>';
+        (v.reason ? '<br><span class="note vision-reason">' + M.esc(v.reason) + '</span>' : '') + '</div>';
     }
 
     if (r.ticket) {
@@ -179,7 +180,13 @@
 
     if (meta.length) html += '<div class="meta">' + meta.join('') + '</div>';
     div.innerHTML = html;
+    const bubble = div.querySelector('.bubble');
+    if (stream) bubble.replaceWith(stream.el);
     messages.appendChild(div);
+    if (stream) stream.writer.update(r.answer || '（无回答）');
+    else typeAnswer(bubble, messages);
+    const vision = div.querySelector('.vision-reason');
+    if (vision) typeAnswer(vision, messages);
     scrollBottom();
   }
 
@@ -254,9 +261,33 @@
       }
       var body = { question: text || '宿舍设施坏了，帮我看看' };
       if (uploadId) body.upload_id = uploadId;
-      var resp = await M.post('/api/chat', body);
+      body.request_id = Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('');
+      let stream, timer, finished = false;
+      async function progress() {
+        if (finished || !pending.isConnected) return;
+        try {
+          const data = await M.api('/api/chat/progress?request_id=' + body.request_id);
+          if (!finished && pending.isConnected && data.text) {
+            if (!stream) {
+              const el = pending.querySelector('.bubble');
+              el.textContent = '';
+              stream = { el, writer: typeAnswer(el, messages) };
+            }
+            stream.writer.update(data.text);
+          }
+        } catch { /* 最终答复仍由原请求返回 */ }
+        if (!finished) timer = setTimeout(progress, stream ? 400 : 1000);
+      }
+      timer = setTimeout(progress, 400);
+      try {
+        var resp = await M.post('/api/chat', body);
+      } finally {
+        finished = true;
+        clearTimeout(timer);
+      }
+      if (!pending.isConnected) return;
       pending.remove();
-      addBot(resp);
+      addBot(resp, stream);
       session.n += 1;
       session.total += Number(resp.latency_ms) || 0;
       session.hits += resp.hit ? 1 : 0;
@@ -280,6 +311,7 @@
       '点左下角的照片按钮，我会先识别故障类型与紧急度，再决定是否建单。' +
       '\n\n如果照片识别置信度不够，我不会擅自派单，会先请你确认。</div>';
     messages.appendChild(div);
+    typeAnswer(div.querySelector('.bubble'), messages);
   }
 
   async function loadSide() {

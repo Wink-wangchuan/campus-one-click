@@ -177,7 +177,8 @@
   </aside>
 </main>
 
-<script>
+<script type="module">
+import { typeAnswer } from '/assets/typewriter.js'
 /* ================= 工具函数 ================= */
 const $ = (id) => document.getElementById(id);
 
@@ -234,7 +235,7 @@ function addBot(resp) {
           + '｜置信度 ' + esc(v.confidence)
           + '｜后端 ' + esc(v.backend)
           + '｜需人工确认 ' + (v.need_confirm ? '是' : '否')
-          + '<br><span class="hint">判断依据：' + esc(v.reason) + '</span></div>';
+          + '<br><span class="hint">判断依据：<span class="vision-reason">' + esc(v.reason) + '</span></span></div>';
   }
 
   // 决策结论（资助资格决策时会带）——结构化展示"符合 / 暂不符合 / 缺信息"
@@ -257,6 +258,9 @@ function addBot(resp) {
 
   div.innerHTML = html;
   $('messages').appendChild(div);
+  if (resp.branch !== 'error') typeAnswer(div.querySelector('.bubble'), $('messages'));
+  const vision = div.querySelector('.vision-reason');
+  if (vision) typeAnswer(vision, $('messages'));
   $('messages').scrollTop = $('messages').scrollHeight;
 }
 

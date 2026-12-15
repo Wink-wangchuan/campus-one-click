@@ -13,6 +13,11 @@ export default defineConfig({
   },
   server: {
     port: 5173,
+    // 与后端自带页面和演示页共享一个文本渲染器。
+    fs: { allow: [
+      fileURLToPath(new URL('.', import.meta.url)),
+      fileURLToPath(new URL('../backend/ui/assets/typewriter.js', import.meta.url))
+    ] },
     proxy: {
       '/api': {
         target: 'http://127.0.0.1:8094',

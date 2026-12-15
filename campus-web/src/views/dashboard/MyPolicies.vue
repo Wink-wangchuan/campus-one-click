@@ -5,13 +5,13 @@
       <router-link :to="all">{{ report ? '重新核对' : '填写条件' }} →</router-link>
     </header>
     <template v-if="report">
-      <p>{{ report.next }}</p>
-      <p v-for="line in report.conflicts" :key="line" class="warning">{{ line }}</p>
+      <p><TypewriterText :text="report.next" /></p>
+      <p v-for="line in report.conflicts" :key="line" class="warning"><TypewriterText quiet :text="line" /></p>
       <details v-for="(item, i) in report.items" :key="item.name" :open="i === 0">
         <summary>{{ item.name }} <span :class="item.status">{{ labels[item.status] }}</span></summary>
-        <p v-if="item.missing.length">待补充 · {{ item.missing.join('、') }}</p>
-        <p v-if="item.materials.length">材料 · {{ item.materials.join('、') }}</p>
-        <p>{{ item.deadline }}</p>
+        <p v-if="item.missing.length">待补充 · <TypewriterText quiet :text="item.missing.join('、')" /></p>
+        <p v-if="item.materials.length">材料 · <TypewriterText quiet :text="item.materials.join('、')" /></p>
+        <p><TypewriterText quiet :text="item.deadline" /></p>
         <p>依据 · {{ item.source }}</p>
         <el-button v-if="item.apply" size="small" type="primary" plain :loading="opening" @click="open(item)">填写申请</el-button>
         <router-link :to="{ path: '/decision', query: { topic: item.topic } }">核对条件 →</router-link>
@@ -29,6 +29,7 @@
 </template>
 
 <script setup>
+import TypewriterText from '@/components/TypewriterText.vue'
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
