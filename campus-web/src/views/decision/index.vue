@@ -265,9 +265,10 @@ async function run() {
 </script>
 
 <style scoped>
-.policy-select { display: flex; gap: 6px; margin: 0 0 14px; flex-wrap: wrap; justify-content: center; }
+.policy-select, .show-fields { margin-top: 12px; }
+.policy-select { display: flex; gap: 6px; margin-bottom: 14px; flex-wrap: wrap; justify-content: center; }
 .policy-select button, .show-fields { border: 1px solid #d6e4ff; background: #f7faff; border-radius: 20px; color: #275ab8; padding: 5px 10px; font-size: 13px; cursor: pointer; }
-.show-fields { width: 100%; margin-bottom: 14px; border: 0; padding: 10px; border-radius: 8px; }
+.show-fields { display: block; width: 100%; border: 0; padding: 10px; border-radius: 8px; }
 
 .pin { background: #f2f7ff; color: #284c8c; border-radius: 10px; padding: 14px; line-height: 1.6; font-size: 13px; }
 .decision { padding-bottom: 24px; }
