@@ -19,6 +19,12 @@ ROUTES = {
     },
 }
 
+# 速查只覆盖校园卡和单项资助。机房入口由 LabWise 处理，不生成校内场地申请。
+ROUTES["xiaoyuanzhinansucha"] = {
+    "校园卡补办": ROUTES["houqinzhushou"]["校园卡补办"],
+    "奖助学金申请": ROUTES["xuegongzhushou"]["奖助学金申请"],
+}
+
 
 def plan_service(args):
     route = args["workflow"]

@@ -233,7 +233,7 @@ function formatAnswer(res, q) {
   const refs = [...new Set(sources.map(s => [s.doc, s.section].filter(Boolean).join(' · ')))]
   const text = plainAnswer(res.answer_body || res.answer)
   return {
-    department: ({ jiaowuzhushou: '教务助手', xuegongzhushou: '学工助手', houqinzhushou: '后勤助手' })[res.workflow],
+    department: ({ jiaowuzhushou: '教务助手', xuegongzhushou: '学工助手', houqinzhushou: '后勤助手', xiaoyuanzhinansucha: '校园指南速查' })[res.workflow],
     first: res.first_ms, trace: res.trace_id, decision: res.decision, handoff: res.handoff,
     steps: res.steps, continued: res.continued, topic: res.topic,
     role: 'bot', text, refs, origin: origins[res.provider] || '校园问答',

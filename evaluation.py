@@ -159,7 +159,7 @@ def ev_tool_call(case: EvalCase, resp: dict) -> tuple:
     if not expected and resp.get("branch") == "decision":
         expected = "mcp:evaluate_policy"
     if not expected and resp.get("provider") == "agentarts" and resp.get("workflow") in (
-            "jiaowuzhushou", "houqinzhushou", "xuegongzhushou"):
+            "jiaowuzhushou", "houqinzhushou", "xuegongzhushou", "xiaoyuanzhinansucha"):
         expected = "mcp:plan_service"
     if expected:
         if expected.startswith("mcp:") or expected == "policy_amounts":

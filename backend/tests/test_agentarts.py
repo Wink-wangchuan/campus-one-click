@@ -111,6 +111,17 @@ class AgentArtsTest(unittest.TestCase):
         kb.chunks.append(replace(row, text=row.text.replace("20 公里", "15 公里")))
         self.assertIsNone(match(q, kb))
 
+    def test_lookup_keeps_actual_cloud_route_and_local_action_separate(self):
+        self.http.side_effect = lambda *a, **k: response(stream(
+            {"event": "workflow_start", "data": {"workflow_name": "xiaoyuanzhinansucha"}},
+            {"event": "message", "data": {"text": "请立即挂失。出处：《校园卡服务指南》"}}))
+        r = self.ask("校园卡丢了怎么挂失？")
+        self.assertEqual(r["workflow"], "xiaoyuanzhinansucha")
+        self.assertEqual(r["provider"], "agentarts")
+        self.assertEqual(r["mcp"]["plan"]["service"], "校园卡补办")
+        self.assertEqual(r["tools"], ["mcp:plan_service"])
+        self.assertFalse(r.get("ticket"))
+
     def test_logistics_detail_directs_cloud_without_supplying_answer(self):
         q = "校内机动车限速多少？"
         self.http.side_effect = lambda *a, **k: response(stream(

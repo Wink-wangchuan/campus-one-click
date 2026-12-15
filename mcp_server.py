@@ -24,7 +24,7 @@ mcp_server.py —— 校园办事通 MCP 服务（stdio）
 import argparse
 import json
 import sys
-from campus_tools import evaluate_policy as tool_evaluate_policy, plan_service
+from campus_tools import ROUTES, evaluate_policy as tool_evaluate_policy, plan_service
 
 PROTOCOL = "2024-11-05"
 SERVER_INFO = {"name": "campus-one-click-mcp", "version": "1.0.0"}
@@ -35,7 +35,7 @@ TOOLS = [
         "name": "plan_service",
         "description": "根据实际 AgentArts 部门工作流和问题查找校园办理入口、准备清单。不提交申请。",
         "inputSchema": {"type": "object", "properties": {
-            "workflow": {"type": "string", "enum": ["jiaowuzhushou", "xuegongzhushou", "houqinzhushou"]},
+            "workflow": {"type": "string", "enum": list(ROUTES)},
             "question": {"type": "string", "minLength": 1, "maxLength": 1200},
         }, "required": ["workflow", "question"]},
     },

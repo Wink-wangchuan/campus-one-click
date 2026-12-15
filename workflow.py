@@ -713,7 +713,7 @@ def build_workflow() -> Workflow:
         Node("大模型节点", node_llm, condition=lambda s: s["branch"] == "knowledge"),
         Node("MCP 办事引导", node_service_plan,
              condition=lambda s: s.get("local_department") or s.get("provider") == "agentarts" and s.get("workflow") in
-             ("jiaowuzhushou", "xuegongzhushou", "houqinzhushou")),
+             ("jiaowuzhushou", "xuegongzhushou", "houqinzhushou", "xiaoyuanzhinansucha")),
         Node("插件节点", node_tool, condition=lambda s: s["branch"] in ("tool", "vision_ok")),
         Node("决策节点", node_decision, condition=lambda s: s["branch"] == "decision"),
         Node("兜底节点", node_fallback, condition=lambda s: s["branch"] == "fallback"),

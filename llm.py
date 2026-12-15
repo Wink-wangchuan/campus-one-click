@@ -330,6 +330,7 @@ _WORKFLOWS = {
     "jiaowuzhushou": "教务助手",
     "xuegongzhushou": "学工助手",
     "houqinzhushou": "后勤助手",
+    "xiaoyuanzhinansucha": "校园指南速查",
     "campus-flow": "综合事务",
 }
 
