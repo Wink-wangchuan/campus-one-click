@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "campus-guide": {
+      "command": "uvx",
+      "args": [
+        "--from",
+        "https://campus.nebulark.me/assets/campus_guide_mcp-1.1.0-py3-none-any.whl#sha256=41cbb6304765ba47b5c6038a618ba48b418224cefa7854ef07e098b3637b7ba1",
+        "campus-guide-mcp"
+      ]
+    }
+  }
+}
