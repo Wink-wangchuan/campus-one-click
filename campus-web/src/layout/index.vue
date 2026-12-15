@@ -71,6 +71,7 @@
 
         <div class="topbar-right">
           <Inbox v-if="isStudentRole" />
+          <LocalWeather />
           <div class="clock">{{ clockText }}</div>
           <el-dropdown trigger="click" @command="onCommand">
             <div class="user-chip">
@@ -137,6 +138,7 @@
 
 <script setup>
 import Inbox from '@/components/Inbox.vue'
+import LocalWeather from '@/components/LocalWeather.vue'
 const dock = [['/dashboard','首页','House'],['/chat','问答','ChatDotRound'],['/services','办事','Grid'],
   ['/applications','进度','Tickets'],['/profile','我的','User']]
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -695,6 +697,14 @@ onBeforeUnmount(() => {
 
 .mobile-mask {
   display: none;
+}
+
+@media (max-width: 960px) {
+  .topbar-right { gap: 8px; }
+  .shell:not(.collapsed) .clock { display: none; }
+  .title-block { min-width: 0; }
+  .title-block h1 { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .collapse-btn, .topbar-right { flex-shrink: 0; }
 }
 
 @media (max-width: 760px) {
