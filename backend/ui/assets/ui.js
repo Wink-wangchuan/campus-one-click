@@ -120,7 +120,7 @@
   const BRANCH = {
     greeting: '开场白', knowledge: '知识库', tool: '办事', vision_ok: '拍照受理',
     ask_confirm: '待确认', ask_more: '待补充', decision: '资格判定',
-    blocked: '安全拦截', fallback: '转人工'
+    dialogue: '日常对话', blocked: '安全拦截', fallback: '转人工'
   };
 
   function branchLabel(b) { return BRANCH[b] || b || '—'; }

@@ -84,6 +84,26 @@ def _turn(q, expected, kept):
 
 
 def cases():
+    for kind, questions in {
+        "greeting": ("你好", "您好呀！👋", "早上好", "Hello！"),
+        "presence": ("在吗？", "有人在吗"),
+        "identity": ("你是谁？", "你好，介绍一下你自己"),
+        "help": ("你能做什么", "你可以帮我做什么？"),
+        "thanks": ("谢谢", "好的，谢谢你！"),
+        "ack": ("知道了",),
+        "bye": ("再见",),
+        "reset": ("换个话题",),
+        "clarify": ("我想办事",),
+        "scope": ("今天天气怎么样", "讲个笑话"),
+    }.items():
+        for q in questions:
+            yield "日常对话", q, lambda q=q, k=kind: detect_intent(q).get("kind") == k
+    for q, expected in (
+        ("你好，我想申请奖学金", "consult"), ("在吗？请假三天谁批？", "consult"),
+        ("谢谢，校园卡怎么挂失", "consult"), ("天气会影响考试安排吗", "consult"),
+        ("你好，宿舍漏水帮我报修", "repair"), ("您好，我大二能申请国家奖学金吗", "decision"),
+    ):
+        yield "混合诉求", q, lambda q=q, e=expected: detect_intent(q)["intent"] == e
     for line in GUIDES.splitlines():
         doc, *questions, fact = line.split("|")
         for q in questions:

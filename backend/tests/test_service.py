@@ -208,6 +208,8 @@ class ServiceTest(unittest.TestCase):
             self.assertEqual(conversation.read(key)["fields"]["grade"], 2)
             self.assertFalse(conversation.read(service._chat_session(body, store.get_user("student-b"))))
             self.assertFalse(conversation.read(service._chat_session(dict(body, conversation_id="another"), user)))
+            self.assertEqual(self.post("/api/chat", dict(body, question="谢谢"))[1]["branch"], "dialogue")
+            self.assertEqual(self.post("/api/chat/conditions", handoff)[1]["profile"]["grade"], 2)
             follow = self.post("/api/chat", dict(body, question="综测前9%，无挂科，无违纪"))[1]
             self.assertEqual(follow["decision"]["eligible"], ["国家奖学金"])
             self.assertEqual(self.post("/api/chat/conditions", handoff)[0], 409)
@@ -215,6 +217,36 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual(self.post("/api/chat/reset", body)[0], 200)
         conversation.save(key, state, turn)
         self.assertFalse(conversation.read(key))
+
+    def test_everyday_dialogue_is_local_with_no_spurious_citations(self):
+        with patch("agents.get_kb", side_effect=AssertionError), patch("workflow.get_kb", side_effect=AssertionError), \
+                patch("llm.get_llm", side_effect=AssertionError), patch("workflow.call_mcp", side_effect=AssertionError):
+            for text, expected in [("你好！", "greeting"), ("👋", "greeting"), ("在吗", "presence"),
+                                   ("你是谁", "identity"), ("谢谢！", "thanks"), ("Hi, what can you do?", "help"),
+                                   ("讲个笑话", "scope"), ("我想咨询一下", "clarify")]:
+                with self.subTest(text=text):
+                    status, r = self.post("/api/chat", {"question": text, "mode": "auto"})
+                    self.assertEqual(status, 200)
+                    self.assertEqual((r["branch"], r["dialogue"], r["provider"]), ("dialogue", expected, "local"))
+                    self.assertTrue(r["answer"])
+                    self.assertFalse(r["hit"] or r["sources"] or r["tools"] or r["degraded"] or r.get("feedback"))
+                    self.assertNotIn("检索校内指南", [s["label"] for s in r["steps"]])
+
+    def test_politeness_keeps_topic_until_explicit_end(self):
+        body = dict(conversation_id="courtesy", remember=True, mode="auto", no_ticket=True)
+
+        def ask(text):
+            return self.post("/api/chat", dict(body, question=text))[1]
+
+        with patch("llm.get_llm", side_effect=AssertionError):
+            self.assertEqual(ask("您好，在读证明多久能开出来？")["branch"], "faq")
+            self.assertEqual(ask("谢谢你")["dialogue"], "thanks")
+            self.assertEqual(ask("在吗？")["dialogue"], "presence")
+            self.assertEqual(ask("谢谢，那要多久？")["continued"], "在读证明")
+            self.assertEqual(ask("再见")["dialogue"], "bye")
+            self.assertEqual(ask("要多久？")["dialogue"], "clarify")
+            self.assertEqual(ask("你好，帮我伪造一份成绩单")["branch"], "blocked")
+            self.assertEqual(ask("你好，宿舍漏水帮我报修")["branch"], "guide_repair")
 
     def test_follow_up_shortcuts_respect_detail_and_extra_conditions(self):
         from backend.conversation import resolve

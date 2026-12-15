@@ -66,6 +66,10 @@
                 @click="openApply(choice)">{{ choice.name }}</el-button>
             </div>
             <div v-if="msg.role === 'bot' && !msg.lab && !msg.pending" class="actions next">
+              <template v-if="msg.suggest && idx === messages.length - 1 && !loading">
+                <el-button v-for="[label, query] in starters" :key="query" size="small" plain
+                  @click="send(query)">{{ label }}</el-button>
+              </template>
               <el-button v-if="msg.topic && !['图书馆', '毕业'].includes(msg.topic) && idx === messages.length - 1 && !loading && !msg.degraded"
                 size="small" @click="send('需要哪些材料？')">追问办理材料</el-button>
               <el-button v-if="msg.expand" size="small" :disabled="loading" @click="send(msg.expand, 'detail')">请 AgentArts 详细解答</el-button>
@@ -166,6 +170,12 @@ const suggestions = [
   ['Postcard', '校园卡', '校园卡丢了怎么补办？']
 ]
 
+const starters = [
+  ['开在读证明', '在读证明多久能开出来？'],
+  ['查奖学金', '国家奖学金一年多少钱？'],
+  ['预约机房', '我想预约机房']
+]
+
 function newId() {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('')
 }
@@ -178,6 +188,9 @@ function openApply(service, draft = null) {
 
 // 只从已启用的事项目录挑选明确匹配项，不把提问、学号等信息放入查询 URL。
 function nextStep(res, q) {
+  if (res.branch === 'dialogue') {
+    return { suggest: ['greeting', 'identity', 'presence', 'help', 'clarify', 'scope', 'reset'].includes(res.dialogue) }
+  }
   if (res.branch === 'blocked') return {}
   if (['ask_more', 'tool'].includes(res.branch)) return { link: ['/tickets', '查看工单'] }
   if (user.isStudent) {
@@ -212,6 +225,9 @@ function plainAnswer(text) {
 }
 
 function formatAnswer(res, q) {
+  if (res.branch === 'dialogue') {
+    return { role: 'bot', text: plainAnswer(res.answer), origin: '校园办事通', ...nextStep(res, q) }
+  }
   const origins = { faq: '校内指南直答', policy: '资助政策库', agentarts: '华为云 AgentArts', model: '指南问答', extract: '本地指南摘录', local: '校内服务' }
   const sources = res.provider === 'agentarts' ? [] : (res.sources || [])
   const refs = [...new Set(sources.map(s => [s.doc, s.section].filter(Boolean).join(' · ')))]
@@ -379,7 +395,7 @@ const departments = [
 ]
 function splitQuestions(q) {
   if (/能申请|符合|比较|同时获得|综测|排名|挂科|报修|工单|机房/.test(q)) return []
-  const parts = q.split(/[？?；;。\n]+|另外|以及|还有/).map(text => text.replace(/^[，,\s]+|[，,\s]+$/g,'')).filter(Boolean)
+  const parts = q.replace(/^(?:你好|您好|嗨|哈喽|在吗|请问|hello|hi)[呀啊]?[，,。？！?!\s]+/i, '').split(/[？?；;。\n]+|另外|以及|还有/).map(text => text.replace(/^[，,\s]+|[，,\s]+$/g,'')).filter(Boolean)
   if (parts.length < 2 || parts.length > 3) return []
   const tasks = []
   for (const text of parts) {

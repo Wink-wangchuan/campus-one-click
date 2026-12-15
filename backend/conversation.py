@@ -6,6 +6,7 @@ from threading import RLock
 
 from decision import extract_profile
 from workflow import detect_intent
+from dialogue import without_greeting
 
 TOPICS = ("国家励志奖学金", "国家奖学金", "国家助学金", "助学贷款", "转专业", "毕业",
           "奖学金", "资助", "在读证明", "成绩单", "校园卡", "图书馆", "请假", "场地预约", "宿舍调换")
@@ -100,25 +101,28 @@ def shortcut(topic, q):
 
 def resolve(question, profile, previous, fast=False):
     """只续接明确的同一事项。对资格追问合并结构化条件，本轮更正优先。"""
-    q = question.strip()
+    q = without_greeting(question)
     raw_intent = detect_intent(q)["intent"]
     if raw_intent in ("query_ticket", "repair") or re.search("换个话题|重新开始|不沿用|忘记之前", q):
-        return question, profile, {}, ""
+        return q, profile, {}, ""
     topic = topic_of(q)
     old = previous.get("topic", "")
     stated = extract_profile(q)
     short = shortcut(old, q) if old and not topic else ""
     if fast and short and not profile:
         return short, {}, {"topic": old, "fields": previous.get("fields", {})}, old
+    # 寒暄不接到上个事项里。材料和时限的省略追问仍需补齐主题。
+    if raw_intent == "dialogue" and not FOLLOW.search(q):
+        return q, profile, {}, ""
     continuation = bool(short) or bool(FOLLOW.search(q)) or bool(stated) or bool(profile)
     if not topic and old and continuation and not any(k in q for k in (*TOPICS, *ALIASES)):
         topic = old
     if not topic:
-        return question, profile, {}, ""
+        return q, profile, {}, ""
     same = topic == old
     conditions = dict(previous.get("fields", {})) if same else {}
     inherited = same and (topic not in q or bool(conditions))
-    query = question
+    query = q
     decision = raw_intent == "decision" or re.search("能申请吗|可以申请吗|能拿吗|符合吗|能否申请|能申请国奖", q)
     if topic in POLICY and (decision or profile or (same and (stated or re.search("再算|可以吗", q)))):
         conditions.update(stated)

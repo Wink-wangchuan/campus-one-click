@@ -505,7 +505,10 @@ def api_chat(body: dict, user: dict = None) -> dict:
             if (step["label"] == "匹配办理清单" and (resp.get("mcp") or {}).get("status") == "unavailable"
                     or step["label"] == "生成回答" and resp.get("degraded")):
                 step["status"] = "fallback"
-        if resp.get("branch") in ("knowledge", "faq", "aid_amount", "decision") and not resp.get("degraded"):
+        if resp.get("branch") == "dialogue" and resp["dialogue"] not in ("bye", "reset"):
+            # 寒暄不覆盖上次办理的事项、资格条件和云端会话。
+            conversation.save(session, previous, turn)
+        elif resp.get("branch") in ("knowledge", "faq", "aid_amount", "decision") and not resp.get("degraded"):
             context["turn"] = turn
             conversation.save(session, context, turn)
             if context.get("fields") and resp.get("decision"):

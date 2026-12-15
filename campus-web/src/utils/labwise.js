@@ -15,7 +15,10 @@ const booking = /预约|预订|预定|借用|申请使用|机房上机|想约|[�
 const followUp = /^(?:那就?|好[的啊]?|现在|直接|请|帮我|给我)*(?:去预约|打开|打开吧|打开链接|打开系统|带我去|跳转|立即预约|前往预约|我要预约|我想预约)$/
 
 export function labIntent(text, previousLab = false) {
-  const q = text.normalize('NFKC').toLowerCase().replace(/[\s,。!]+/g, '')
+  // “在吗？我想预约机房”的问号属于问候，仍保留实际诉求中的疑问与否定。
+  const q = text.normalize('NFKC').toLowerCase().trim()
+    .replace(/^(?:你好|您好|嗨|哈喽|在吗|在嘛|hello|hi)[呀啊]?[\s,。!?~👋]+/u, '')
+    .replace(/[\s,。!]+/g, '')
   // 仅紧接上一条 LabWise 提示时接受省略对象的“帮我打开”。
   if (previousLab && followUp.test(q)) return 'open'
   if (!room.test(q) || negative.test(q)) return null

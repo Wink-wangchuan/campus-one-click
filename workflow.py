@@ -29,6 +29,7 @@ import re
 from dataclasses import dataclass
 
 import guide_answers
+import dialogue
 from knowledge_base import get_kb
 from plugins import call_tool, TOOLS
 from config import HIT_THRESHOLD, LLM_MODE
@@ -142,7 +143,10 @@ def detect_intent(question: str) -> dict:
     if has_decision_word and (has_topic or has_profile):
         return {"intent": "decision"}
 
-    # 4) 其余都按"咨询"处理
+    # 4) 仅整句匹配。未识别的内容保留原有咨询路径。
+    kind = dialogue.classify(q)
+    if kind:
+        return {"intent": "dialogue", "kind": kind}
     return {"intent": "consult"}
 
 
@@ -419,6 +423,9 @@ def node_judge(state, tracer):
     """
     if state.get("safety", {}).get("blocked"):
         state["branch"] = "blocked"          # 安全合规分支优先级最高
+    elif state["intent"] == "dialogue":
+        kind = state["intent_info"]["kind"]
+        state.update(branch="dialogue", dialogue=kind, answer=dialogue.ANSWERS[kind])
     elif state["intent"] == "decision":
         state["branch"] = "decision"         # 决策类：走规则推理，不用检索
     elif state["intent"] == "photo_repair":
@@ -667,6 +674,7 @@ def node_aggregate(state, tracer):
         "cloud_agent": state.get("cloud_agent", ""),
         "degraded": state.get("degraded", False),
         "intent": state.get("intent", ""),
+        "dialogue": state.get("dialogue", ""),
         "hit": state.get("hit", False),
         "sources": state.get("sources", []),
         "ticket": state.get("ticket"),
@@ -697,7 +705,7 @@ def build_workflow() -> Workflow:
         Node("安全审核节点", node_safety),
         Node("图像理解节点", node_vision, condition=lambda s: s["intent"] == "photo_repair"),
         Node("知识库节点", node_retrieve,
-             condition=lambda s: not s.get("safety", {}).get("blocked") and s["intent"] != "decision"),
+             condition=lambda s: not s.get("safety", {}).get("blocked") and s["intent"] not in ("decision", "dialogue")),
         Node("自助方案节点", node_selfhelp, condition=lambda s: s["intent"] == "photo_repair"),
         Node("判断节点", node_judge),
         Node("指南直答", node_faq, condition=lambda s: s["branch"] == "faq"),

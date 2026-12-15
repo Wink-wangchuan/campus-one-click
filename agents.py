@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from knowledge_base import get_kb
 from observability import Tracer
 from workflow import build_workflow, detect_intent
+from dialogue import without_greeting
 
 
 # ----------------------------------------------------------------------
@@ -160,6 +161,8 @@ class RouterAgent:
             return self.agents["intake"], "带照片 → 受理助手（图像理解 + 工单）"
 
         info = detect_intent(question)
+        if info["intent"] == "dialogue":
+            return self.agents["decision"], "办事向导 · 日常对话"
         if info["intent"] in ("repair", "query_ticket"):
             return self.agents["logistics"], f"意图={info['intent']} → 后勤助手（工单插件）"
         if info["intent"] == "decision":
@@ -190,6 +193,8 @@ class RouterAgent:
           profile    —— 结构化个人画像（走"决策"链路；前端表单/接口传值）
         """
         tracer = Tracer(question)
+        if not image_path:
+            question = without_greeting(question)
         with tracer.span("主控路由"):
             agent, why = self.route(question, image_path=image_path)
             tracer.agent = agent.display
@@ -233,6 +238,7 @@ class RouterAgent:
             "sources": result.get("sources", []),
             "ticket": result.get("ticket"),
             "branch": result.get("branch", ""),
+            "dialogue": result.get("dialogue", ""),
             "hit": result.get("hit", False),
             "tools": tracer.tools,          # 本次请求实际调用过的工具（供评估器核查）
             "vision": result.get("_vision"),        # 图像理解结果（拍照报修时才有）

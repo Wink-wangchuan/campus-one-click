@@ -141,6 +141,21 @@ def main():
                 page.get_by_label("发送需求").click()
                 expect(page.locator(".origin")).to_contain_text("校内指南直答")
                 page.get_by_text("新对话").click()
+                ask("你好 👋")
+                expect(page.locator(".bot .bubble")).to_contain_text("我是校园办事通助手")
+                expect(page.locator(".bot .notice, .bot .refs, .bot .steps")).to_have_count(0)
+                page.get_by_role("button", name="开在读证明", exact=True).click()
+                expect(page.locator(".bot .bubble").last).to_contain_text("1 个工作日")
+                ask("谢谢你！")
+                expect(page.locator(".bot .bubble").last).to_contain_text("不客气")
+                ask("那要多久？")
+                expect(page.locator(".bot .context").last).to_contain_text("在读证明")
+                expect(page.locator(".bot .bubble").last).to_contain_text("1 个工作日")
+                page.get_by_text("新对话").click()
+                ask("你好。请假三天谁批？在读证明多久能开出来？")
+                expect(page.locator(".part")).to_have_count(2)
+                expect(page.locator(".part").first).to_contain_text("学工")
+                page.get_by_text("新对话").click()
                 page.get_by_text("跨部门咨询", exact=True).click()
                 expect(page.locator(".part")).to_have_count(2)
                 expect(page.locator(".part").first).to_contain_text("教务")
@@ -410,7 +425,11 @@ def main():
                 expect(page.locator(".detail-head")).to_contain_text(app_no)
                 expect(page.locator(".detail-head")).to_contain_text("待审批")
                 page.goto(url + "/assistant")
-                page.locator(".composer textarea").fill("我要开两份在读证明用于实习")
+                page.locator(".composer textarea").fill("你好")
+                page.locator(".composer textarea").press("Enter")
+                expect(page.locator(".bot .bubble")).to_contain_text("我是校园办事通助手")
+                page.goto(url + "/assistant")
+                page.locator(".composer textarea").fill("你好，我要开两份在读证明用于实习")
                 page.locator(".composer textarea").press("Enter")
                 page.locator(".match-item").first.get_by_text("去办理").click()
                 expect(page.locator(".apply")).to_contain_text("实习")
@@ -520,7 +539,7 @@ def main():
                 expect(page.locator(".eval-result")).to_contain_text("材料字段校验")
                 assert not errors, errors
                 print(
-                    "PASS browser: live steps, dialogue, recommendations, review, offline suite, forms, 4 widths, lab link"
+                    "PASS browser: greetings, follow-ups, live steps, dialogue, recommendations, review, offline suite, forms, 4 widths, lab link"
                 )
             except Exception:
                 print(errors, page.locator("body").inner_text()[-450:])
