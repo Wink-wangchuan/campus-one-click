@@ -521,6 +521,15 @@ onBeforeUnmount(() => {
   color: var(--accent);
 }
 
+.collapsed:not(.mobile) .menu :deep(.el-menu-item) {
+  justify-content: center;
+  padding-inline: 0;
+}
+
+.collapsed:not(.mobile) .menu :deep(.el-menu-item .el-icon) {
+  margin-inline: 0;
+}
+
 .collapsed .menu :deep(.el-menu-item span) {
   display: none;
 }

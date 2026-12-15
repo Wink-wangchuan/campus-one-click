@@ -139,7 +139,7 @@ function applications(status) {
   return { path: '/applications', query: status ? { status } : {} }
 }
 const primary = computed(() => {
-  if (user.isStudent) return { title: '一句话办事', icon: 'MagicStick', to: '/assistant' }
+  if (user.isStudent) return { title: '一句话办事', icon: 'ChatLineRound', to: '/assistant' }
   if (user.isCounselor) return { title: '待我审批', icon: 'Stamp', to: applications('待审批') }
   if (user.isStaff) return { title: '进入受理台', icon: 'Box', to: applications('办理中') }
   return { title: '观测与评估', icon: 'Monitor', to: '/admin/ops' }
