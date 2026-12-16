@@ -44,6 +44,16 @@ public class DraftController {
                         "savedAt", rs.getString("saved_at"), "expiresAt", rs.getLong("expires_at")), uid));
     }
 
+    @GetMapping("/expiring")
+    public Result<List<Map<String,Object>>> expiring() {
+        long now = Instant.now().getEpochSecond();
+        return Result.success(db.query("SELECT service_code,revision,expires_at FROM application_draft "
+                + "WHERE owner_id=? AND expires_at>? AND expires_at<=? ORDER BY expires_at",
+                (rs, i) -> Map.<String,Object>of("serviceCode", rs.getString("service_code"),
+                        "revision", rs.getString("revision"), "expiresAt", rs.getLong("expires_at")),
+                owner(), now, now + 86400));
+    }
+
     @PostMapping
     public Result<String> save(@RequestBody Save dto) throws JsonProcessingException {
         String uid = owner();

@@ -11,7 +11,7 @@ from dialogue import without_greeting
 TOPICS = ("国家励志奖学金", "国家奖学金", "国家助学金", "助学贷款", "转专业", "毕业",
           "奖学金", "资助", "在读证明", "成绩单", "校园卡", "图书馆", "请假", "场地预约", "宿舍调换")
 POLICY = TOPICS[:8]
-ALIASES = {"国奖": "国家奖学金", "励志奖学金": "国家励志奖学金", "助学金": "国家助学金",
+ALIASES = {"国奖": "国家奖学金", "国励": "国家励志奖学金", "励志奖学金": "国家励志奖学金", "助学金": "国家助学金",
            "生源地贷款": "助学贷款", "一卡通": "校园卡", "换宿舍": "宿舍调换"}
 FOLLOW = re.compile(
     r"^(?:我(?:可以申请|能申请|能拿|符合)|那(?:么)?[，, ]*(?:我|要|能|需|还|怎么|可以|几|什|有|多|呢|这个|是|去|在|如果|如何|加急|节假日|周末|研究生)"
@@ -99,9 +99,52 @@ def shortcut(topic, q):
     return question if re.fullmatch(pattern, core) else ""
 
 
+_ASPECTS = {
+    "金额": r"多少钱|金额|几档|多少元|发多少|资助标准",
+    "材料": r"材料|带什么|交什么",
+    "时长": r"多久|几天|多长时间",
+}
+_AID = {"国家奖学金", "国家励志奖学金", "国家助学金"}
+_DOCUMENTS = {"在读证明", "成绩单", "校园卡"}
+
+
+def _switch_topic(q, previous):
+    """跨事项只复用明确的提问角度，不传递资格字段或云会话。"""
+    match = re.fullmatch(r"(?:那(?:么)?|换成)?[，, ]*(国奖|国励|励志|国家奖学金|国家励志奖学金|励志奖学金|助学金|国家助学金|在读证明|成绩单|校园卡|一卡通)(?:呢|呐|咋样)[?？。 ]*", q)
+    if not match:
+        return None
+    word = match[1]
+    topic = "国家励志奖学金" if word == "励志" else ALIASES.get(word, word)
+    aspect = previous.get("aspect")
+    pair = {previous.get("topic"), topic}
+    if len(pair) != 2 or not (pair <= _AID or pair <= _DOCUMENTS):
+        return None
+    if aspect == "金额" and pair <= _AID:
+        query = "本校国家助学金每学期多少钱" if topic == "国家助学金" else topic + "一年多少钱"
+    elif aspect == "材料":
+        query = topic + "需要哪些材料？"
+    elif aspect == "时长" and pair <= _DOCUMENTS:
+        query = topic + "办理需要多久？"
+    else:
+        return None
+    return query, {}, {"topic": topic, "aspect": aspect, "expanded": query}, ""
+
+
 def resolve(question, profile, previous, fast=False):
     """只续接明确的同一事项。对资格追问合并结构化条件，本轮更正优先。"""
     q = without_greeting(question)
+    if not profile:
+        switched = _switch_topic(q, previous)
+        if switched:
+            return switched
+    result = _resolve(q, profile, previous, fast)
+    aspects = [name for name, pattern in _ASPECTS.items() if re.search(pattern, q)]
+    if result[2].get("topic") and len(aspects) == 1:
+        result[2]["aspect"] = aspects[0]
+    return result
+
+
+def _resolve(q, profile, previous, fast):
     raw_intent = detect_intent(q)["intent"]
     if raw_intent in ("query_ticket", "repair") or re.search("换个话题|重新开始|不沿用|忘记之前", q):
         return q, profile, {}, ""

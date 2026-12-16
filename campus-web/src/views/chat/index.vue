@@ -45,6 +45,7 @@
               <span v-if="msg.time">{{ msg.time }}</span>
             </div>
             <div v-if="msg.continued" class="context">沿用上文 · {{ msg.continued }}</div>
+            <div v-if="msg.expanded" class="context">本次按“{{ msg.expanded }}”查询</div>
             <ProcessSteps :steps="msg.steps" :first="msg.first" :trace="msg.trace" :department="msg.department" />
             <PolicyAnswer v-if="msg.decision?.details" :result="msg.decision" :can-apply="!!awardService"
               @advance="followAnswer" @apply="award => openApply(awardService, { award })" />
@@ -70,8 +71,9 @@
                 <el-button v-for="[label, query] in starters" :key="query" size="small" plain
                   @click="send(query)">{{ label }}</el-button>
               </template>
-              <el-button v-if="msg.topic && !['图书馆', '毕业'].includes(msg.topic) && idx === messages.length - 1 && !loading && !msg.degraded"
-                size="small" @click="send('需要哪些材料？')">追问办理材料</el-button>
+              <template v-if="msg.topic && idx === messages.length - 1 && !loading && !msg.degraded">
+                <el-button v-for="item in msg.followUps" :key="item" size="small" @click="send(item)">{{ item }}</el-button>
+              </template>
               <el-button v-if="msg.expand" size="small" :disabled="loading" @click="send(msg.expand, 'detail')">请 AgentArts 详细解答</el-button>
               <el-button v-if="msg.retry" size="small" :disabled="loading" @click="send(msg.retry)">重新提问</el-button>
               <el-button v-if="msg.service" type="primary" plain size="small" @click="openApply(msg.service, msg.draft)">
@@ -237,14 +239,30 @@ function formatAnswer(res, q) {
   return {
     department: ({ jiaowuzhushou: '教务助手', xuegongzhushou: '学工助手', houqinzhushou: '后勤助手', xiaoyuanzhinansucha: '校园指南速查' })[res.workflow],
     first: res.first_ms, trace: res.trace_id, decision: res.decision, handoff: res.handoff,
-    steps: res.steps, continued: res.continued, topic: res.topic,
+    steps: res.steps, continued: res.continued, topic: res.topic, expanded: res.expanded_question,
+    followUps: followUps(res.topic, res.expanded_question || q),
     role: 'bot', text, refs, origin: origins[res.provider] || '校园问答',
     agent: res.agent === 'AgentArts' ? '' : res.agent,
     time: res.latency_ms > 0 ? (res.latency_ms < 100 ? '少于 0.1 秒' : (res.latency_ms / 1000).toFixed(1) + ' 秒') : '',
-    expand: res.provider === 'faq' ? (res.continued ? "关于" + res.continued + "，" + q : q) : null,
+    expand: res.provider === 'faq' ? (res.expanded_question || (res.continued ? "关于" + res.continued + "，" + q : q)) : null,
     feedback: res.feedback ? { ...res.feedback, trace_id: res.trace_id } : null,
     degraded: res.degraded, ...nextStep(res, q)
   }
+}
+
+function followUps(topic, question) {
+  if (!topic || ['图书馆', '毕业'].includes(topic)) return []
+  const options = []
+  if (!/材料|带什么|交什么/.test(question)) options.push('需要哪些材料？')
+  const next = {
+    在读证明: '多久能拿到？', 成绩单: '每学期免费打印几份？', 场地预约: '提前几天提交？',
+    宿舍调换: '多久能办完？', 校园卡: '怎么挂失？',
+    国家奖学金: '国家励志奖学金一年多少钱？', 国家励志奖学金: '国家奖学金一年多少钱？',
+    国家助学金: '本校国家助学金每学期多少钱？'
+  }[topic]
+  if (next && !question.includes(next.replace('？', '')) &&
+      !(/多久|几天/.test(next) && /多久|几天/.test(question))) options.push(next)
+  return options
 }
 
 async function scrollBottom() {

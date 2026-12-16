@@ -256,6 +256,30 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual(resolve(q, {}, previous)[0], "关于在读证明，" + q)
         self.assertEqual(resolve("那加急要多久", {}, previous, fast=True)[0], "关于在读证明，那加急要多久")
 
+    def test_follow_up_switches_topic_without_reusing_personal_fields(self):
+        from backend.conversation import resolve
+        prev = resolve("国奖一年多少钱？", {}, {})[2]
+        prev.update(fields={"grade": 2}, cloud="old")
+        query, fields, state, reused = resolve("那励志呢？", {}, prev)
+        self.assertEqual(query, "国家励志奖学金一年多少钱")
+        self.assertFalse(fields or reused or state.get("cloud") or state.get("fields"))
+        self.assertEqual(resolve("助学金呢", {}, state)[0], "本校国家助学金每学期多少钱")
+        self.assertNotIn("expanded", resolve("成绩单呢？", {}, prev)[2])
+        self.assertNotIn("expanded", resolve("国励呢？", {}, {})[2])
+        docs = resolve("在读证明要带什么材料？", {}, {})[2]
+        self.assertEqual(resolve("那成绩单呢？", {}, docs)[0], "成绩单需要哪些材料？")
+
+    def test_award_compare_dialog(self):
+        body = dict(conversation_id="compare-aid", remember=True, mode="auto", no_ticket=True)
+        with patch("llm.get_llm", side_effect=AssertionError):
+            for question, expected in [("国家奖学金一年多少钱", "10000"), ("那励志呢？", "6000"),
+                                       ("那助学金呢", "2350")]:
+                status, answer = self.post("/api/chat", dict(body, question=question))
+                self.assertEqual(status, 200)
+                self.assertIn(expected, answer["answer"].replace(",", ""))
+                if question.startswith("那"):
+                    self.assertIn("expanded_question", answer)
+
     def test_policy_versions_match_import_and_notice_requires_verified_date(self):
         from backend.policy_registry import reminder
         from datetime import date

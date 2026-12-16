@@ -249,6 +249,7 @@ async function submitRate() {
   try {
     await aiTicketRate(rateTarget.value, { score: rateScore.value, note: rateNote.value })
     ElMessage.success('评价已提交，感谢反馈')
+    window.dispatchEvent(new Event('campus-updated'))
     rateVisible.value = false
     if (selected.value) retry.value++
     load()

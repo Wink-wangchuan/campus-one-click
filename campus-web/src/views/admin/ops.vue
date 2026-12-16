@@ -12,6 +12,7 @@
       </div>
     </div>
 
+    <EfficiencyReport ref="efficiency" />
     <PilotReport v-if="pilot" :data="pilot" />
     <div v-else-if="pilotError" class="muted">试用统计暂时不可用，请刷新重试。</div>
     <div class="stat-grid">
@@ -155,6 +156,8 @@ import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { getEvalRuns, getMetrics, getTraces, runEval, runRegression, getPilot } from '@/api'
 import PilotReport from './PilotReport.vue'
+import EfficiencyReport from './EfficiencyReport.vue'
+const efficiency = ref(null)
 
 const pilot = ref(null)
 const pilotError = ref(false)
@@ -183,7 +186,7 @@ const categoryRows = computed(() => {
 })
 
 async function refresh() {
-  await Promise.all([loadMetrics(), loadTraces(), loadEvalRuns(), loadPilot()])
+  await Promise.all([loadMetrics(), loadTraces(), loadEvalRuns(), loadPilot(), efficiency.value?.load()])
 }
 
 async function loadMetrics() {

@@ -383,6 +383,7 @@ async function submit() {
       return
     }
     doneTicket.value = result.ticket.ticket_id
+    window.dispatchEvent(new Event('campus-updated'))
     doneVisible.value = true
     clearPhoto()
     Object.assign(form, defaults)

@@ -20,6 +20,8 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.time.LocalDate;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 /**
  * 管理员：账号审批、角色分配、忘记密码处理、登录审计
@@ -31,6 +33,28 @@ import java.util.Map;
 public class AdminController {
 
     private final UserAdminService userAdminService;
+    private final JdbcTemplate db;
+
+    @GetMapping("/efficiency")
+    public Result<Map<String,Object>> efficiency() {
+        LocalDate today = LocalDate.now();
+        var rows = db.queryForList("""
+                WITH records AS (
+                  SELECT substr(created_at,1,10) AS day, status,
+                    CASE WHEN app_no LIKE 'SQ-DEMO-%' OR owner_id IN ('student','admin','staff01','counselor01')
+                         THEN 1 ELSE 0 END AS demo,
+                    CASE WHEN status='已完成' AND completed_at>=created_at
+                         THEN unixepoch(completed_at)-unixepoch(created_at) END AS seconds
+                  FROM application WHERE created_at>=? AND created_at<?
+                )
+                SELECT day, demo, count(*) AS total, sum(status='已完成') AS done,
+                       sum(status IN ('待审批','办理中')) AS pending, sum(status='已驳回') AS rejected,
+                       sum(status='已撤销') AS canceled, count(seconds) AS samples,
+                       coalesce(sum(seconds),0) AS seconds
+                FROM records GROUP BY day, demo ORDER BY day
+                """, today.minusDays(29).toString(), today.plusDays(1).toString());
+        return Result.success(Map.of("today", today.toString(), "rows", rows));
+    }
 
     @GetMapping("/roles")
     public Result<List<String>> roles() {

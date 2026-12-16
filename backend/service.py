@@ -522,6 +522,8 @@ def api_chat(body: dict, user: dict = None) -> dict:
             conversation.save(session, previous, turn)
         elif resp.get("branch") in ("knowledge", "faq", "aid_amount", "decision") and not resp.get("degraded"):
             context["turn"] = turn
+            if context.get("expanded"):
+                resp["expanded_question"] = context.pop("expanded")
             conversation.save(session, context, turn)
             if context.get("fields") and resp.get("decision"):
                 resp["handoff"] = turn

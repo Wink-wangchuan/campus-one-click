@@ -23,7 +23,7 @@ const PERMISSIONS = {
   ]
 }
 
-const defaultPrefs = { applications: true, tickets: true, policies: false, stars: [] }
+const defaultPrefs = { applications: true, tickets: true, drafts: true, policies: false, stars: [] }
 const keyFor = user => 'campus-prefs:' + (user?.username || '')
 function preferences(user) {
   try { return { ...defaultPrefs, ...JSON.parse(localStorage.getItem(keyFor(user)) || '{}') } }

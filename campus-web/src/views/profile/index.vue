@@ -132,7 +132,7 @@
 
 <script setup>
 const openDrafts = () => window.dispatchEvent(new Event('campus-drafts'))
-const preferenceLabels = [['applications','申请进度'],['tickets','报修进度'],['policies','政策截止提醒']]
+const preferenceLabels = [['applications','申请进度'],['tickets','报修进度'],['drafts','草稿到期前 24 小时提醒'],['policies','政策截止提醒']]
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'

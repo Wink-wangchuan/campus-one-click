@@ -12,14 +12,16 @@
         <p v-if="error">部分数据暂不可用 <el-button size="small" @click="refresh">重试</el-button></p>
         <p v-if="!rows.length && !error">暂时没有新进度。有申请、工单或订阅更新时会显示在这里。</p>
         <button v-for="row in rows" :key="row.key" type="button" class="item" :class="{ fresh: !seen.includes(row.key) }" @click="go(row)">
-          <strong>{{ row.title }}</strong>
+          <strong><em v-if="row.priority && !seen.includes(row.key)">待处理</em>{{ row.title }}</strong>
           <span>{{ row.hint }}</span>
         </button>
         <router-link to="/profile" @click="visible = false">管理消息偏好 →</router-link>
       </el-tab-pane>
       <el-tab-pane :label="'草稿箱 · ' + drafts.length" name="drafts">
         <p>仅保存你主动选择的表单文字。7 天后失效，提交时请重新选择附件。</p>
-        <p v-if="!drafts.length">还没有草稿。填写申请表时可选择“保存草稿”。</p>
+        <p v-if="draftLoading" role="status">正在读取草稿…</p>
+        <p v-else-if="draftError" role="alert">草稿暂时无法加载 <el-button size="small" @click="loadDrafts">重试</el-button></p>
+        <p v-else-if="!drafts.length">还没有草稿。填写申请表时可选择“保存草稿”。</p>
         <div v-for="d in drafts" :key="d.revision" class="item">
           <b>{{ service(d)?.name || '事项已下线' }}</b>
           <span>{{ d.savedAt }} 保存 · 已填 {{ Object.keys(d.form).length }} 个字段</span>
@@ -39,7 +41,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ticketRoute } from '@/utils/tickets'
 import { useUserStore } from '@/store/user'
-import { listApplications, aiTickets, listDrafts, listServices, deleteDraft, aiPolicies } from '@/api'
+import { listApplications, aiTickets, listDrafts, listServices, deleteDraft, aiPolicies, expiringDrafts } from '@/api'
 import ApplyDialog from './ApplyDialog.vue'
 const router = useRouter()
 const user = useUserStore()
@@ -48,6 +50,8 @@ const editing = ref(false)
 const error = ref(false)
 const tab = ref('messages')
 const drafts = ref([])
+const draftLoading = ref(false)
+const draftError = ref(false)
 const catalog = ref([])
 const draft = ref(null)
 const rows = ref([])
@@ -66,6 +70,10 @@ function remember() {
 function go(row) {
   if (!seen.value.includes(row.key)) seen.value.push(row.key)
   remember()
+  if (row.draft) {
+    tab.value = 'drafts'
+    return
+  }
   visible.value = false
   router.push(row.to)
 }
@@ -76,14 +84,15 @@ async function refresh() {
   const prefs = user.preferences
   const results = await Promise.allSettled([
     prefs.applications ? listApplications() : [], prefs.tickets ? aiTickets({ limit: 30 }) : null,
-    prefs.policies ? aiPolicies() : null
+    prefs.policies ? aiPolicies() : null, prefs.drafts ? expiringDrafts() : []
   ])
   if (id !== request) return
   error.value = results.some(r => r.status === 'rejected')
-  const [apps, tickets, policies] = results.map(r => r.value)
+  const [apps, tickets, policies, expiring] = results.map(r => r.value)
   const updates = (apps || []).map(a => ({
     key: [a.appNo, a.status, a.updatedAt].join('-'), title: a.serviceName + ' · ' + a.status,
     hint: a.updatedAt + (a.status === '已驳回' ? ' · 查看意见并补交' : ' · 查看详情'),
+    priority: a.status === '已驳回',
     to: { path: '/applications', query: { appNo: a.appNo } }
   }))
   for (const t of tickets?.tickets || []) {
@@ -95,18 +104,34 @@ async function refresh() {
     if (p.reminder) updates.push({ key: p.id + p.version + p.reminder,
       title: p.name + ' · ' + p.reminder, hint: p.closes + ' · 查看通知', to: '/knowledge' })
   }
-  rows.value = updates.sort((a,b) => b.hint.localeCompare(a.hint))
+  for (const d of expiring || []) {
+    const time = new Date(d.expiresAt * 1000).toLocaleString('zh-CN', {
+      month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit'
+    })
+    updates.push({ key: 'draft-' + d.serviceCode + '-' + d.revision, priority: true, draft: true,
+      title: (service(d)?.name || '申请') + '草稿即将过期', hint: time + ' 到期 · 打开草稿箱' })
+  }
+  rows.value = updates.sort((a,b) => Number(!!b.priority) - Number(!!a.priority) || b.hint.localeCompare(a.hint))
+}
+async function loadDrafts() {
+  if (draftLoading.value) return
+  draftLoading.value = true
+  draftError.value = false
+  drafts.value = []
+  try { [drafts.value, catalog.value] = await Promise.all([listDrafts(), listServices()]) }
+  catch { draftError.value = true }
+  finally { draftLoading.value = false }
 }
 async function show(which) {
   visible.value = true
   tab.value = which === 'drafts' ? 'drafts' : 'messages'
+  await loadDrafts()
   refresh()
-  try { [drafts.value, catalog.value] = await Promise.all([listDrafts(), listServices()]) }
-  catch { error.value = true }
 }
 async function remove(d) {
   await deleteDraft({ serviceCode: d.serviceCode, revision: d.revision })
-  drafts.value = await listDrafts()
+  refresh()
+  await loadDrafts()
 }
 function resume(d) {
   draft.value = d
@@ -118,17 +143,20 @@ function submitted(result) {
   router.push({ path: '/applications', query: { appNo: result.appNo } })
 }
 const showDrafts = () => show('drafts')
+const onVisible = () => { if (!document.hidden) refresh() }
 let timer
 onMounted(() => {
   refresh()
   timer = setInterval(refresh, 90000)
   window.addEventListener('campus-updated', refresh)
+  document.addEventListener('visibilitychange', onVisible)
   window.addEventListener('campus-drafts', showDrafts)
 })
 onUnmounted(() => {
   request++
   clearInterval(timer)
   window.removeEventListener('campus-updated', refresh)
+  document.removeEventListener('visibilitychange', onVisible)
   window.removeEventListener('campus-drafts', showDrafts)
 })
 </script>
@@ -140,5 +168,6 @@ onUnmounted(() => {
 .item { color: #223754; background: #f7f9fc; border: 1px solid #e6ecf5; border-radius: 12px; padding: 14px; margin-bottom: 10px; width: 100%; text-align: left; font-size: 14px; }
 button.item { cursor: pointer; }
 .fresh { border-left: 3px solid #2861db; background: #f1f6ff; }
+.item em { display: inline-block; color: #944400; font: 12px/20px sans-serif; background: #fff0d4; padding: 0 6px; border-radius: 6px; margin-right: 7px; }
 .item span, .tools span, p { display: block; color: #546986; font-size: 13px; line-height: 1.7; margin: 5px 0; }
 </style>
