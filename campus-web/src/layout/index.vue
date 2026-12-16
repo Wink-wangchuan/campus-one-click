@@ -354,6 +354,17 @@ onBeforeUnmount(() => {
   width: 78px;
 }
 
+/* 分隔线不占布局宽度，让 Logo 和菜单共用侧栏中线。 */
+.collapsed:not(.mobile) .sidebar {
+  border-right: 0;
+  box-shadow: inset -1px 0 var(--line);
+}
+
+.collapsed:not(.mobile) .brand {
+  justify-content: center;
+  padding-inline: 0;
+}
+
 .brand {
   display: flex;
   align-items: center;
