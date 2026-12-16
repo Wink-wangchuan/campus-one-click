@@ -27,6 +27,14 @@ export default defineConfig({
   },
   build: {
     outDir: 'dist',
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          // 页面改动不再让浏览器重新下载通用依赖，PDF 仍按需加载。
+          if (id.includes('/node_modules/') && !id.includes('/pdfjs-dist/')) return 'vendor'
+        }
+      }
+    },
     chunkSizeWarningLimit: 1500
   }
 })

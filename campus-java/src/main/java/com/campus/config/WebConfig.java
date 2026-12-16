@@ -4,6 +4,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
+import org.springframework.http.CacheControl;
 import org.springframework.web.servlet.config.annotation.ResourceHandlerRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 import org.springframework.web.servlet.resource.PathResourceResolver;
@@ -12,6 +13,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.time.Duration;
 
 /**
  * 前端静态资源托管
@@ -34,6 +36,11 @@ public class WebConfig implements WebMvcConfigurer {
             return;   // 只跑接口（开发阶段前端用 Vite 热更新）
         }
         String location = webDir.toUri().toString();
+        // 只缓存 Vite 生成的带内容指纹的文件，排除入口和独立发布的安装包。
+        registry.addResourceHandler("/assets/*-????????.js", "/assets/*-????????.css",
+                        "/assets/*-????????.mjs", "/assets/*-????????.webp")
+                .addResourceLocations(location + "assets/")
+                .setCacheControl(CacheControl.maxAge(Duration.ofDays(365)).cachePublic().immutable());
         registry.addResourceHandler("/**")
                 .addResourceLocations(location)
                 .resourceChain(true)
