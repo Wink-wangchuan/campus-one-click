@@ -9,7 +9,7 @@
         <el-input
           v-model="keyword"
           class="search"
-          placeholder="搜索编号 / 事项 / 申请人"
+          :placeholder="userStore.presenting || isStudent ? '搜索编号或事项' : '搜索编号、事项或申请人'"
           prefix-icon="Search"
           clearable
         />
@@ -29,7 +29,7 @@
         @click="selectStatus(tab)"
       >
         {{ tab }}
-        <em v-if="tab !== '全部'">{{ countOf(tab) }}</em>
+        <em v-if="!loading && !loadFailed">{{ countOf(tab) }}</em>
       </button>
     </div>
 
@@ -270,18 +270,17 @@ function clearFilters() {
   selectStatus('全部')
 }
 
-const filtered = computed(() => {
+const matches = computed(() => {
   const kw = keyword.value.trim().toLowerCase()
-  return applications.value.filter((a) => {
-    const statusOk = activeStatus.value === '全部' || a.status === activeStatus.value
-    const kwOk =
-      !kw ||
-      a.serviceName.toLowerCase().includes(kw) ||
-      a.appNo.toLowerCase().includes(kw) ||
-      (a.ownerName || '').toLowerCase().includes(kw)
-    return statusOk && kwOk
-  })
+  if (!kw) return applications.value
+  return applications.value.filter(a =>
+    a.serviceName.toLowerCase().includes(kw) ||
+    a.appNo.toLowerCase().includes(kw) ||
+    (!userStore.presenting && !isStudent.value && (a.ownerName || '').toLowerCase().includes(kw))
+  )
 })
+const filtered = computed(() => activeStatus.value === '全部' ? matches.value :
+  matches.value.filter(a => a.status === activeStatus.value))
 
 const stepDefs = [
   { key: 'submit', label: '提交申请' },
@@ -325,7 +324,7 @@ const actionTip = computed(() => {
 const noteRequired = computed(() => ['reject', 'return'].includes(action.value))
 
 function countOf(status) {
-  return applications.value.filter((a) => a.status === status).length
+  return status === '全部' ? matches.value.length : matches.value.filter(a => a.status === status).length
 }
 
 function statusClass(status) {

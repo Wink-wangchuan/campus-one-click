@@ -37,6 +37,7 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { ticketRoute } from '@/utils/tickets'
 import { useUserStore } from '@/store/user'
 import { listApplications, aiTickets, listDrafts, listServices, deleteDraft, aiPolicies } from '@/api'
 import ApplyDialog from './ApplyDialog.vue'
@@ -88,7 +89,7 @@ async function refresh() {
   for (const t of tickets?.tickets || []) {
     const time = t.updated_at || t.created_at
     updates.push({ key: [t.ticket_id,t.status,time].join('-'), title: '报修 · ' + t.status,
-      hint: time + ' · ' + t.ticket_id, to: '/tickets' })
+      hint: time + ' · ' + t.ticket_id, to: ticketRoute(t.ticket_id) })
   }
   for (const p of policies?.versions || []) {
     if (p.reminder) updates.push({ key: p.id + p.version + p.reminder,

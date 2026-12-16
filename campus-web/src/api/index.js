@@ -59,7 +59,8 @@ export const runEval = (limit = 20) => request.post('/ai/eval', { limit })
 // ---------- 拍照报修 / 工单 / 资格判定 ----------
 export const aiCreateTicket = (data) => request.post('/ai/tickets', data)
 export const aiTickets = (params) => request.get('/ai/tickets', { params })
-export const aiTicket = (ticketId) => request.get(`/ai/tickets/${ticketId}`)
+export const aiTicket = (ticketId, signal) =>
+  request.get(`/ai/tickets/${encodeURIComponent(ticketId)}`, { silent: true, signal })
 export const aiTicketStatus = (ticketId, data) =>
   request.post(`/ai/tickets/${ticketId}/status`, data)
 export const aiTicketRate = (ticketId, data) =>

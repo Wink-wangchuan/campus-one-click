@@ -42,7 +42,12 @@
             <component :is="categoryIcons[t.category] || 'Tools'" />
           </el-icon>
           <div class="identity">
-            <h2>{{ t.category || '其他' }}报修 <small v-if="t.urgency === '紧急'">紧急</small></h2>
+            <h2>
+              <button class="open-ticket" :aria-label="'查看工单进度 ' + key(t)" @click="router.replace(ticketRoute(key(t)))">
+                {{ t.category || '其他' }}报修 <el-icon><ArrowRight /></el-icon>
+              </button>
+              <small v-if="t.urgency === '紧急'">紧急</small>
+            </h2>
             <div class="no">{{ key(t) }}</div>
           </div>
           <span class="status" :class="statusClass(t.status)">{{ t.status }}</span>
@@ -71,7 +76,50 @@
       </article>
     </div>
 
-    <el-dialog v-model="rateVisible" title="评价这次维修服务" width="min(420px, 92vw)">
+    <el-drawer :model-value="!!selected" title="工单详情" size="min(460px, 100vw)" append-to-body
+      @update:model-value="value => { if (!value) closeTicket() }">
+      <div v-if="detailError" class="empty" role="alert">
+        {{ detailError }}
+        <el-button @click="retry++">重新加载</el-button>
+      </div>
+      <div v-else-if="!detail" role="status">正在读取工单进度…</div>
+      <div v-else class="ticket-detail">
+        <div class="overview">
+          <header class="item-head">
+            <h2>{{ detail.category || '其他' }}报修 <small v-if="detail.urgency === '紧急'">紧急</small></h2>
+            <span class="status" :class="statusClass(detail.status)">{{ detail.status }}</span>
+          </header>
+          <div class="no">{{ selected }}</div>
+          <p>{{ userStore.presenting ? '描述已隐藏' : detail.description || '未填写故障描述' }}</p>
+          <div class="meta">
+            <span><el-icon><Location /></el-icon>{{ userStore.presenting ? '地点已隐藏' : detail.location || '未填写地点' }}</span>
+            <span v-if="!userStore.presenting && detail.contact"><el-icon><Phone /></el-icon>{{ detail.contact }}</span>
+          </div>
+          <el-image v-if="!userStore.presenting && images[key(detail)] && detail.image_path"
+            :src="images[key(detail)]" class="photo" alt="报修照片" fit="cover"
+            :preview-src-list="[images[key(detail)]]" preview-teleported />
+          <div v-if="detail.rating" class="rated">维修评价 · {{ detail.rating }} 星</div>
+        </div>
+        <h2>处理记录</h2>
+        <ol v-if="history.length" class="timeline">
+          <li v-for="(event, index) in history" :key="index">
+            <strong>{{ event.label }}</strong><time>{{ event.time }}</time>
+            <p v-if="event.note">{{ event.note }}</p>
+          </li>
+        </ol>
+        <p v-else>暂无流转记录</p>
+      </div>
+      <template #footer>
+        <el-button @click="closeTicket">返回列表</el-button>
+        <el-button v-if="detail && canRate(detail)" type="primary" @click="openRate(detail)">评价服务</el-button>
+        <el-button v-for="n in detail ? actions(detail) : []" :key="n"
+          :type="n === '已取消' ? 'default' : 'primary'" @click="advance(detail, n)">
+          {{ n === '已取消' ? '取消工单' : '标记为' + n }}
+        </el-button>
+      </template>
+    </el-drawer>
+
+    <el-dialog v-model="rateVisible" title="评价这次维修服务" width="min(420px, 92vw)" append-to-body>
       <p class="rate-tip">工单 {{ rateTarget }}</p>
       <div class="rate-line">
         <span>满意度</span>
@@ -94,9 +142,11 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { ticketRoute, ticketEvents } from '@/utils/tickets'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { aiTicketRate, aiTicketStatus, aiTickets, aiUploadBlob } from '@/api'
+import { aiTicket, aiTicketRate, aiTicketStatus, aiTickets, aiUploadBlob } from '@/api'
 import { useUserStore } from '@/store/user'
 
 const statuses = [
@@ -113,6 +163,40 @@ const tickets = ref([])
 const images = reactive({})
 
 const userStore = useUserStore()
+const route = useRoute()
+const router = useRouter()
+const selected = computed(() => route.path === '/tickets' && typeof route.query.ticketId === 'string' ? route.query.ticketId : '')
+const detail = ref(null)
+const detailError = ref('')
+const retry = ref(0)
+const history = computed(() => ticketEvents(detail.value?.events, userStore.presenting))
+
+function closeTicket() {
+  const query = { ...route.query }
+  delete query.ticketId
+  if (selected.value) router.replace({ path: '/tickets', query })
+}
+
+watch([selected, retry], async ([id], previous, onCleanup) => {
+  detail.value = null
+  detailError.value = ''
+  if (!id) return
+  if (!/^BX\d{8}-\d{4,}$/i.test(id)) {
+    detailError.value = '工单编号格式不正确，请返回列表选择工单。'
+    return
+  }
+  const controller = new AbortController()
+  onCleanup(() => controller.abort())
+  try {
+    const data = await aiTicket(id.toUpperCase(), controller.signal)
+    if (controller.signal.aborted) return
+    detail.value = data
+    loadPhoto(data)
+  } catch (err) {
+    if (!controller.signal.aborted) detailError.value = [403, 404].includes(err.response?.status)
+      ? '工单不存在或当前账号无权查看。' : '工单详情暂时无法加载。'
+  }
+}, { immediate: true })
 const canRateRole = ['学生', '管理员'].includes(userStore.role)
 
 const categoryIcons = { 水电: 'Lightning', 网络: 'Connection', 空调: 'Refrigerator', 门锁: 'Lock', 家具: 'OfficeBuilding' }
@@ -166,6 +250,7 @@ async function submitRate() {
     await aiTicketRate(rateTarget.value, { score: rateScore.value, note: rateNote.value })
     ElMessage.success('评价已提交，感谢反馈')
     rateVisible.value = false
+    if (selected.value) retry.value++
     load()
   } catch (err) {
     ElMessage.error(err.userMessage || '评价提交失败')
@@ -186,6 +271,22 @@ function statusClass(s) {
 }
 
 let revision = 0
+let disposed = false
+const pendingPhotos = new Set()
+async function loadPhoto(t) {
+  const id = key(t)
+  if (disposed || userStore.presenting || !t.image_path || images[id] || pendingPhotos.has(id)) return
+  pendingPhotos.add(id)
+  try {
+    const blob = await aiUploadBlob(t.image_path)
+    if (!disposed && !userStore.presenting) images[id] = URL.createObjectURL(blob)
+  } catch {
+    // 照片不可用时仍可查看工单进度。
+  } finally {
+    pendingPhotos.delete(id)
+  }
+}
+
 async function load() {
   const requestId = ++revision
   failed.value = false
@@ -196,19 +297,7 @@ async function load() {
     if (requestId !== revision) return
     if (!status) limited.value = res.tickets?.length >= 200
     tickets.value = res.tickets || []
-    tickets.value.forEach(async (t) => {
-      const file = t.image_path
-      const k = key(t)
-      if (!userStore.presenting && file && !images[k]) {
-        try {
-          const blob = await aiUploadBlob(file)
-          if (requestId !== revision) return
-          images[k] = URL.createObjectURL(blob)
-        } catch (e) {
-          /* 图片取不到不影响列表 */
-        }
-      }
-    })
+    tickets.value.forEach(loadPhoto)
   } catch (err) {
     if (requestId !== revision) return
     failed.value = true
@@ -227,16 +316,24 @@ function pick(v) {
 }
 
 async function advance(t, next) {
+  const label = { 已取消: '取消原因', 已完工: '维修结果', 派单中: '派单说明' }[next] || '处理说明'
+  let note
   try {
-    await ElMessageBox.confirm(`确认把工单 ${key(t)} 标记为「${next}」？`, '状态流转', {
-      type: 'warning'
+    const answer = await ElMessageBox.prompt(`工单 ${key(t)} · 说明将显示在处理记录中，请勿填写私人联系方式。`, `标记为${next}`, {
+      inputType: 'textarea',
+      inputPlaceholder: label + '（选填，最多 300 字）',
+      inputValidator: value => (value || '').trim().length <= 300 || '说明不能超过 300 字',
+      cancelButtonText: '返回',
+      confirmButtonText: '确认更新'
     })
+    note = (answer.value || '').trim()
   } catch (e) {
     return
   }
   try {
-    await aiTicketStatus(key(t), { status: next, note: '由' + next + '操作' })
+    await aiTicketStatus(key(t), { status: next, note })
     ElMessage.success('已更新为' + next)
+    if (selected.value) retry.value++
     load()
   } catch (err) {
     ElMessage.error(err.userMessage || '状态更新失败（可能当前身份无权操作）')
@@ -245,6 +342,7 @@ async function advance(t, next) {
 
 onMounted(load)
 onUnmounted(() => {
+  disposed = true
   revision++
   Object.values(images).forEach(url => URL.revokeObjectURL(url))
 })
@@ -252,6 +350,25 @@ onUnmounted(() => {
 
 <style scoped>
 .tickets { container-type: inline-size; }
+.item { position: relative; transition: border-color .18s, box-shadow .18s; }
+.item:hover, .item:focus-within { border-color: #aecaff; box-shadow: 0 6px 20px #265bc512; }
+.open-ticket { display: inline-flex; align-items: center; gap: 4px; padding: 0; background: none; border: 0; color: inherit; font: inherit; cursor: pointer; }
+.open-ticket::after { content: ''; position: absolute; inset: 0; border-radius: 17px; }
+.open-ticket .el-icon { font-size: 12px; color: var(--ink-3); }
+.item footer .el-button, .item .thumb { position: relative; z-index: 1; }
+.ticket-detail { font-size: 14px; line-height: 1.7; overflow-wrap: anywhere; color: var(--ink-2); }
+.overview { padding: 18px; margin-bottom: 24px; background: #f4f8ff; border: 1px solid #dfebff; border-radius: 16px; }
+.overview .meta { margin: 0; }
+.overview .photo { margin-top: 14px; width: 96px; height: 76px; border-radius: 10px; }
+.overview .rated { margin-top: 12px; font-weight: 600; }
+.timeline { list-style: none; padding: 0 0 0 6px; margin: 16px 0; }
+.timeline li { position: relative; padding: 0 0 23px 21px; border-left: 1px solid #dae4f6; }
+.timeline li:last-child { border-color: transparent; }
+.timeline li::before { content: ''; position: absolute; left: -5px; top: 6px; width: 9px; height: 9px; border-radius: 50%; background: #97aaca; }
+.timeline li:first-child::before { background: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
+.timeline li:first-child strong { color: var(--accent); }
+.timeline time { display: inline-block; font-size: 12px; margin-left: 12px; color: var(--ink-3); }
+.timeline p { margin: 4px 0 0; white-space: pre-wrap; }
 .page-head { align-items: center; }
 .tools, .toolbar, .tabs, .tab, .item-head, .summary, .meta, footer, .actions, .meta span, footer span, .status {
   display: flex; align-items: center;

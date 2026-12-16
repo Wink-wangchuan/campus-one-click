@@ -120,6 +120,7 @@
 </template>
 
 <script setup>
+import { ticketRoute } from '@/utils/tickets'
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import PolicyAnswer from './PolicyAnswer.vue'
@@ -192,6 +193,7 @@ function nextStep(res, q) {
     return { suggest: ['greeting', 'identity', 'presence', 'help', 'clarify', 'scope', 'reset'].includes(res.dialogue) }
   }
   if (res.branch === 'blocked') return {}
+  if (res.ticket?.ticket_id) return { link: [ticketRoute(res.ticket.ticket_id), '查看工单进度'] }
   if (['ask_more', 'tool'].includes(res.branch)) return { link: ['/tickets', '查看工单'] }
   if (user.isStudent) {
     if (res.branch === 'guide_repair') return { link: ['/repair', '去拍照报修'] }

@@ -157,7 +157,7 @@
       <p>可以在「我的工单」中查看处理进度。</p>
       <template #footer>
         <el-button @click="doneVisible = false">继续报修</el-button>
-        <el-button type="primary" @click="router.push('/tickets')">查看我的工单</el-button>
+        <el-button type="primary" @click="router.push(ticketRoute(doneTicket))">查看这张工单</el-button>
       </template>
     </el-dialog>
   </div>
@@ -167,6 +167,7 @@
 import TypewriterText from '@/components/TypewriterText.vue'
 import { computed, onMounted, onBeforeUnmount, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { ticketRoute } from '@/utils/tickets'
 import { ElMessage } from 'element-plus'
 import { aiCreateTicket, aiUpload } from '@/api'
 
