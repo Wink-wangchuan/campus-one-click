@@ -24,11 +24,12 @@
     <p v-else>自愿填写已知条件，查看奖助、转专业和毕业等项目的材料与办理时间。
       <router-link :to="{ path: '/decision', query: { ...all.query, review: '1' } }">材料预审 →</router-link>
     </p>
-    <ApplyDialog v-model="visible" :service="service" :initial="initial" @submitted="router.push('/applications')" />
+    <ApplyDialog v-model="visible" :service="service" :initial="initial" @submitted="router.push(receipt($event))" />
   </section>
 </template>
 
 <script setup>
+import { receipt } from '@/utils/applicationForm'
 import TypewriterText from '@/components/TypewriterText.vue'
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'

@@ -108,11 +108,12 @@
         </template>
       </section>
     </div>
-    <ApplyDialog v-model="applying" :service="service" :initial="prefill" @submitted="router.push('/applications')" />
+    <ApplyDialog v-model="applying" :service="service" :initial="prefill" @submitted="router.push(receipt($event))" />
   </div>
 </template>
 
 <script setup>
+import { receipt } from '@/utils/applicationForm'
 import TypewriterText from '@/components/TypewriterText.vue'
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import MaterialReview from '@/components/MaterialReview.vue'

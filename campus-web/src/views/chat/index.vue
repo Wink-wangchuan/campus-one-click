@@ -117,11 +117,12 @@
       </div>
     </div>
     <ApplyDialog v-if="user.isStudent" v-model="applyVisible" :service="current" :initial="initial"
-      @submitted="router.push('/applications')" />
+      @submitted="router.push(receipt($event))" />
   </div>
 </template>
 
 <script setup>
+import { receipt } from '@/utils/applicationForm'
 import { ticketRoute } from '@/utils/tickets'
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'

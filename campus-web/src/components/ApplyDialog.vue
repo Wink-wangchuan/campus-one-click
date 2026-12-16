@@ -5,8 +5,9 @@
     width="min(640px, 94vw)"
     append-to-body
     :close-on-click-modal="false"
-    :close-on-press-escape="!submitting"
-    :show-close="!submitting"
+    :close-on-press-escape="!busy"
+    :show-close="!busy"
+    :before-close="requestClose"
     destroy-on-close
     @update:model-value="(v) => emit('update:modelValue', v)"
   >
@@ -28,17 +29,25 @@
         <p>原附件可保留，点“替换照片”更新。提交后回到辅导员审批。</p>
         <div>本次修改 · {{ changes.join('、') || '尚未修改' }}</div>
       </section>
+      <p v-else-if="draft" class="draft-tip">已恢复 {{ draft.savedAt }} 保存的文字，请重新选择附件。</p>
       <p v-else-if="initial && Object.keys(initial).length" class="draft-tip">已填入所选信息，请核对后再提交。可直接修改。</p>
+      <div v-if="progress.required" class="readiness" role="status">
+        <div><strong>必填项 {{ progress.ready }}/{{ progress.required }}</strong>
+          <span>{{ progress.first || '已填齐，请核对后提交' }}</span></div>
+        <el-progress :percentage="Math.round(100 * progress.ready / progress.required)" :show-text="false"
+          :stroke-width="5" :status="progress.first ? undefined : 'success'" />
+      </div>
       <MaterialReview v-if="service.name === '奖助学金申请'" :allowed="['academic_year','level','award']"
         :current="form" :attachment="transcript" @confirm="applyReview" />
-      <el-form ref="formRef" :disabled="submitting" :model="form" label-position="top" class="apply-form">
+      <el-form ref="formRef" :disabled="busy" :model="form" label-position="top" class="apply-form"
+        scroll-to-error :validate-on-rule-change="false">
         <el-form-item
           v-for="field in fields"
           :key="field.key"
           :class="{ flagged: flagged(field.label) }"
           :label="field.label"
           :prop="field.key"
-          :rules="field.required ? [{ required: true, message: `请填写${field.label}`, trigger: 'blur' }] : []"
+          :rules="rulesFor(field)"
         >
           <el-select
             v-if="field.type === 'select'"
@@ -72,6 +81,7 @@
             v-else-if="field.type === 'number'"
             v-model="form[field.key]"
             type="number"
+            min="1" step="1" inputmode="numeric"
             :placeholder="field.placeholder || `请填写${field.label}`"
           />
 
@@ -92,7 +102,7 @@
         <div
           v-for="mat in materials"
           :key="mat.label"
-          class="material-row" :class="{ flagged: flagged(mat.label) }"
+          class="material-row" :class="{ flagged: flagged(mat.label), missing: attempted && mat.required && !uploads[mat.label] }"
         >
           <div class="material-info">
             <strong>{{ mat.label }}<em v-if="mat.required"> *</em></strong>
@@ -128,7 +138,7 @@
       <p v-if="!previous" class="retention">草稿仅保存文字 7 天，可跨设备继续，照片需重新选择。</p>
       <div class="submit-row">
       <el-button v-if="!previous" :disabled="submitting" :loading="saving" @click="saveText">保存草稿</el-button>
-      <el-button :disabled="submitting" @click="emit('update:modelValue', false)">取消</el-button>
+      <el-button :disabled="busy" @click="requestClose()">取消</el-button>
       <el-button type="primary" :loading="submitting" :disabled="saving || (!!previous && !changes.length)" @click="submit">{{ previous ? '确认补交' : '提交申请' }}</el-button>
       </div>
     </template>
@@ -138,7 +148,9 @@
 <script setup>
 import MaterialReview from './MaterialReview.vue'
 import { computed, ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
+import { useRouter } from 'vue-router'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { fieldError, formState } from '@/utils/applicationForm'
 import { aiUpload, createApplication, resubmitApplication, saveDraft, deleteDraft } from '@/api'
 
 const props = defineProps({
@@ -156,12 +168,26 @@ const uploads = ref({})
 const submitting = ref(false)
 const inputs = {}
 const saving = ref(false)
+const busy = computed(() => submitting.value || saving.value)
+const baseline = ref('')
+const attempted = ref(false)
+const finished = ref(false)
 const revision = ref(null)
 const isAward = computed(() => props.service?.name === '奖助学金申请')
 const fields = computed(() => (props.service?.fields || []).filter(f =>
   f.key !== 'level' || ['国家励志奖学金', '国家助学金'].includes(form.value.award)))
 const materials = computed(() => (props.service?.materials || []).filter(m => !m.award || m.award === form.value.award))
 const selectedCount = computed(() => materials.value.filter(m => uploads.value[m.label]).length)
+const progress = computed(() => formState(fields.value, form.value, materials.value, uploads.value))
+function rulesFor(field) {
+  return [{ required: !!field.required, trigger: ['blur', 'change'], validator: (_, value, done) => {
+    const error = fieldError(field, form.value)
+    done(error ? new Error(error) : undefined)
+  } }]
+}
+watch(() => form.value.start, () => {
+  if (form.value.end) formRef.value?.validateField('end').catch(() => {})
+})
 const transcript = computed(() => uploads.value[materials.value.find(m => m.kind === 'transcript')?.label]?.file)
 const changes = computed(() => {
   if (!props.previous) return []
@@ -190,7 +216,9 @@ async function saveText() {
   if (saving.value || submitting.value) return
   saving.value = true
   try {
-    revision.value = await saveDraft({ serviceCode: props.service.code, form: snapshot(), revision: revision.value })
+    const data = snapshot()
+    revision.value = await saveDraft({ serviceCode: props.service.code, form: data, revision: revision.value })
+    baseline.value = JSON.stringify(data)
     window.dispatchEvent(new Event('campus-updated'))
     ElMessage.success('已保存，可从顶部消息与草稿箱继续填写')
   } catch { /* 请求错误已提示 */ }
@@ -200,6 +228,9 @@ async function saveText() {
 function reset() {
   form.value = { ...props.initial, ...props.draft?.form, ...props.previous?.form }
   revision.value = props.draft?.revision || null
+  baseline.value = JSON.stringify(snapshot())
+  attempted.value = false
+  finished.value = false
   uploads.value = {}
   for (const mat of props.previous?.materials || []) {
     if (materials.value.some(m => m.label === mat.label)) uploads.value[mat.label] = { path: mat.imagePath }
@@ -211,6 +242,44 @@ function reset() {
 watch([() => props.modelValue, () => props.service], ([open]) => {
   if (open) reset()
 }, { immediate: true })
+
+const dirty = computed(() => props.modelValue && !finished.value && (props.previous
+  ? changes.value.length > 0
+  : JSON.stringify(snapshot()) !== baseline.value || Object.values(uploads.value).some(item => item.file)))
+let confirming = false
+async function canLeave() {
+  if (busy.value || confirming) return false
+  if (!dirty.value) return true
+  confirming = true
+  try {
+    await ElMessageBox.confirm(props.previous ? '本次补交修改尚未提交，离开后将丢失。' :
+      '未保存的修改和所选照片将丢失。可继续填写并保存文字草稿。', '要离开申请表吗？', {
+      confirmButtonText: '放弃修改', cancelButtonText: '继续填写', type: 'warning'
+    })
+    return true
+  } catch { return false }
+  finally { confirming = false }
+}
+async function requestClose(done) {
+  if (await canLeave()) {
+    if (done) done()
+    else emit('update:modelValue', false)
+  }
+}
+function beforeUnload(event) {
+  event.preventDefault()
+  event.returnValue = ''
+}
+const router = useRouter()
+watch(() => props.modelValue && !finished.value && (dirty.value || busy.value), (protect, _, cleanup) => {
+  if (!protect) return
+  const removeGuard = router.beforeEach(canLeave)
+  window.addEventListener('beforeunload', beforeUnload)
+  cleanup(() => {
+    removeGuard()
+    window.removeEventListener('beforeunload', beforeUnload)
+  })
+})
 
 function setInputRef(label, el) {
   if (el) inputs[label] = el
@@ -261,16 +330,14 @@ function toBase64(file) {
 }
 
 async function submit() {
-  if (!props.service || submitting.value) return
-  for (const field of fields.value) {
-    if (field.required && !String(form.value[field.key] ?? '').trim()) {
-      ElMessage.warning(`请填写：${field.label}`)
-      return
-    }
-  }
+  if (!props.service || busy.value) return
+  attempted.value = true
+  if (!await formRef.value.validate().catch(() => false)) return
+  if (busy.value || !props.modelValue) return
   for (const mat of materials.value) {
     if (mat.required && !uploads.value[mat.label]) {
       ElMessage.warning(`请选择材料：${mat.label}`)
+      inputs[mat.label]?.closest('.material-row')?.scrollIntoView({ block: 'center' })
       return
     }
   }
@@ -280,6 +347,9 @@ async function submit() {
     const serviceCode = props.service.code
     const data = snapshot()
     const files = uploads.value
+    for (const field of fields.value) {
+      if (field.type === 'number' && data[field.key]) data[field.key] = data[field.key].trim()
+    }
     for (const { label } of materials.value) {
       const entry = files[label]
       if (!entry) continue
@@ -292,6 +362,7 @@ async function submit() {
     }
     const payload = { serviceCode, form: data, materials: attachments }
     const result = props.previous ? await resubmitApplication(props.previous.appNo, payload) : await createApplication(payload)
+    finished.value = true
     if (revision.value) await deleteDraft({ serviceCode, revision: revision.value }).catch(() => {})
     window.dispatchEvent(new Event('campus-updated'))
     ElMessage.success(props.previous ? '已补交，等待重新审批' : '事项已提交，等待辅导员审批')
@@ -309,6 +380,9 @@ async function submit() {
 .revision, .flagged { background: #fff6e8; color: #8d4b0d; padding: 10px; border-radius: 10px; font-size: 13px; }
 .retention { text-align: left; color: #5a708d; font-size: 12px; line-height: 1.6; }
 .submit-row { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+.readiness { margin: 14px 0 18px; padding: 12px 14px; border-radius: 12px; background: #f3f7ff; }
+.readiness > div:first-child { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 6px; margin-bottom: 9px; font-size: 13px; color: #315586; }
+.apply .material-row.missing { outline: 1px solid #ef8888; background: #fff7f7; }
 .submit-row .el-button { margin: 0; }
 @media(max-width: 570px) {
   .apply .material-row, .apply .materials-title { align-items: flex-start; flex-direction: column; gap: 6px; }

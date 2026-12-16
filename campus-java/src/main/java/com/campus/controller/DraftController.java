@@ -35,13 +35,14 @@ public class DraftController {
     }
 
     @GetMapping
-    public Result<List<Map<String,Object>>> list() {
+    public Result<List<Map<String,Object>>> list(@RequestParam(required = false) String serviceCode) {
         String uid = owner();
         purge();
-        return Result.success(db.query("SELECT * FROM application_draft WHERE owner_id=? ORDER BY saved_at DESC",
+        return Result.success(db.query("SELECT * FROM application_draft WHERE owner_id=? "
+                        + "AND (? IS NULL OR service_code=?) ORDER BY saved_at DESC",
                 (rs, i) -> Map.<String,Object>of("form", catalog.parseObject(rs.getString("form_json")),
                         "serviceCode", rs.getString("service_code"), "revision", rs.getString("revision"),
-                        "savedAt", rs.getString("saved_at"), "expiresAt", rs.getLong("expires_at")), uid));
+                        "savedAt", rs.getString("saved_at"), "expiresAt", rs.getLong("expires_at")), uid, serviceCode, serviceCode));
     }
 
     @GetMapping("/expiring")

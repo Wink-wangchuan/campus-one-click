@@ -342,6 +342,10 @@ public class ApplicationService {
 
     private void validateFields(ServiceItem item, Map<String, String> form) {
         List<Map<String, Object>> defs = catalogService.parseArray(item.getFieldsJson());
+        validateValues(defs, form);
+    }
+
+    static void validateValues(List<Map<String, Object>> defs, Map<String, String> form) {
         for (Map<String, Object> def : defs) {
             boolean required = Boolean.TRUE.equals(def.get("required"));
             String key = String.valueOf(def.getOrDefault("key", ""));
@@ -350,6 +354,21 @@ public class ApplicationService {
                     && !choices.contains(form.get(key))) throw new BizException("请重新选择" + def.get("label"));
             if (required && (form.get(key) == null || form.get(key).isBlank())) {
                 throw new BizException("请填写：" + def.getOrDefault("label", key));
+            }
+            String value = form.get(key);
+            if (value == null || value.isBlank()) continue;
+            if ("number".equals(def.get("type")) && !value.matches("[1-9][0-9]*")) {
+                throw new BizException(def.get("label") + "须为正整数");
+            }
+            if ("date".equals(def.get("type"))) {
+                try {
+                    java.time.LocalDate.parse(value);
+                } catch (java.time.format.DateTimeParseException e) {
+                    throw new BizException("请重新选择" + def.get("label"));
+                }
+                if ("end".equals(key) && form.get("start") != null && value.compareTo(form.get("start")) < 0) {
+                    throw new BizException("结束日期不能早于开始日期");
+                }
             }
         }
     }

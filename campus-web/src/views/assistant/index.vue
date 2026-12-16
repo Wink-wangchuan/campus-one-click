@@ -108,6 +108,7 @@
 </template>
 
 <script setup>
+import { receipt } from '@/utils/applicationForm'
 import TypewriterText from '@/components/TypewriterText.vue'
 import { askCampus, formHints, isQuestion } from '@/utils/intent'
 import { computed, nextTick, ref } from 'vue'
@@ -182,8 +183,8 @@ function openApply(service, text) {
   applyVisible.value = true
 }
 
-function onSubmitted() {
-  router.push('/applications')
+function onSubmitted(result) {
+  router.push(receipt(result))
 }
 </script>
 

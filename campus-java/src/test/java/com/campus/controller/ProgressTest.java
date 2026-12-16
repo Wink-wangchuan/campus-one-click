@@ -2,6 +2,8 @@ package com.campus.controller;
 
 import com.campus.security.LoginUser;
 import com.campus.security.Roles;
+import com.campus.service.ServiceCatalogService;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -40,6 +42,27 @@ class ProgressTest {
         assertEquals(1, rows.size());
         assertEquals(Set.of("revision", "expiresAt", "serviceCode"), rows.getFirst().keySet());
         assertEquals(now + 3600, rows.getFirst().get("expiresAt"));
+    }
+
+    @Test void draftResumeIsScopedByOwnerAndService() {
+        var user = new LoginUser(1L, "sample", "", Roles.STUDENT, "");
+        SecurityContextHolder.getContext().setAuthentication(new TestingAuthenticationToken(user, null));
+        db.execute("CREATE TABLE application_draft(owner_id,service_code,revision,expires_at INTEGER,form_json,saved_at)");
+        long now = Instant.now().getEpochSecond();
+        for (String id : List.of("sample", "other")) {
+            for (String code : List.of("A", "B")) {
+                db.update("INSERT INTO application_draft VALUES (?,?,?,?,?,?)", id, code, id + code,
+                        now + 3000, "{\"copies\":\"2\"}", "2026-12-15 10:00:00");
+            }
+        }
+        var mapper = new ObjectMapper();
+        var controller = new DraftController(db, new ServiceCatalogService(null, mapper, null, null), mapper);
+        assertEquals(2, controller.list(null).getData().size());
+        var result = controller.list("A").getData();
+        assertEquals(1, result.size());
+        assertEquals("sampleA", result.getFirst().get("revision"));
+        assertEquals(Map.of("copies", "2"), result.getFirst().get("form"));
+        assertEquals(0, controller.list("C").getData().size());
     }
 
     @Test void reportSeparatesDemoAndExcludesBadDurations() {

@@ -19,6 +19,7 @@
         v-for="cat in categories"
         :key="cat"
         class="cat"
+        :aria-pressed="activeCat === cat"
         :class="{ active: activeCat === cat }"
         @click="activeCat = cat"
       >
@@ -26,12 +27,18 @@
       </button>
     </div>
 
-    <div v-if="filtered.length" class="service-grid">
+    <div v-if="loading" class="empty" role="status">正在加载办事项目…</div>
+    <div v-else-if="failed" class="empty" role="alert">校内事项暂时无法加载
+      <el-button link type="primary" @click="load">重新加载</el-button>
+    </div>
+    <div v-if="!loading && filtered.length" class="service-grid">
       <component
         v-for="item in filtered"
         :is="item === lab ? 'a' : 'article'"
         :key="item.code"
-        v-bind="item === lab ? labLink : {}"
+        v-bind="item === lab ? labLink : { role: 'button', tabindex: 0 }"
+        @keydown.enter="item !== lab && openDetail(item)"
+        @keydown.space.prevent="item !== lab && openDetail(item)"
         class="service-card"
         @click="item !== lab && openDetail(item)"
       >
@@ -48,10 +55,16 @@
         </div>
       </component>
     </div>
-    <div v-else class="empty">没有匹配的事项</div>
+    <div v-else-if="!loading && !failed" class="empty">没有匹配的事项
+      <el-button link type="primary" @click="activeCat = '全部'; keyword = ''">清除筛选</el-button>
+    </div>
 
-    <el-drawer v-model="drawer" :title="current?.name || ''" size="440px" append-to-body>
+    <el-drawer v-model="drawer" :title="current?.name || ''" size="min(440px, 100vw)" append-to-body>
       <div v-if="current" class="detail">
+        <div v-if="saved" class="saved">
+          <span>已有草稿<small>{{ saved.savedAt }} 保存</small></span>
+          <el-button type="primary" size="small" @click="apply(current, saved)">继续填写</el-button>
+        </div>
         <div class="detail-tags">
           <span class="tag cyan">{{ current.category }}</span>
           <span class="tag gray">{{ current.department }}</span>
@@ -87,20 +100,21 @@
           class="apply-btn"
           @click="apply(current)"
         >
-          立即办理
+          {{ saved ? '另填新申请' : '立即办理' }}
         </el-button>
         <p v-else class="muted tip">当前身份为{{ role }}，可在事项中心查看流转进度。</p>
       </div>
     </el-drawer>
 
-    <ApplyDialog v-model="applyVisible" :service="current" @submitted="onSubmitted" />
+    <ApplyDialog v-model="applyVisible" :service="current" :draft="pickedDraft" @submitted="onSubmitted" />
   </div>
 </template>
 
 <script setup>
+import { receipt } from '@/utils/applicationForm'
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { listServices } from '@/api'
+import { listServices, listDrafts } from '@/api'
 import { labLink } from '@/utils/labwise'
 import { useUserStore } from '@/store/user'
 import ApplyDialog from '@/components/ApplyDialog.vue'
@@ -111,6 +125,10 @@ const isStudent = computed(() => userStore.isStudent)
 const role = computed(() => userStore.role)
 
 const services = ref([])
+const loading = ref(true)
+const failed = ref(false)
+const saved = ref(null)
+const pickedDraft = ref(null)
 const keyword = ref('')
 const activeCat = ref('全部')
 const drawer = ref(false)
@@ -150,31 +168,48 @@ const filtered = computed(() => {
   })
 })
 
-function openDetail(item) {
+let sequence = 0
+async function openDetail(item) {
+  const id = ++sequence
+  saved.value = null
   current.value = item
   drawer.value = true
+  if (!isStudent.value) return
+  try {
+    const drafts = await listDrafts(item.code)
+    if (id === sequence && drawer.value) saved.value = drafts.find(d => d.serviceCode === item.code)
+  } catch { /* 草稿加载失败时仍可新建申请 */ }
 }
 
-function apply(item) {
+function apply(item, draft = null) {
+  pickedDraft.value = draft
   current.value = item
   drawer.value = false
   applyVisible.value = true
 }
 
-function onSubmitted() {
-  router.push('/applications')
+function onSubmitted(result) {
+  router.push(receipt(result))
 }
 
-onMounted(async () => {
+onMounted(load)
+async function load() {
+  loading.value = true
+  failed.value = false
   try {
     services.value = (await listServices()) || []
   } catch {
+    failed.value = true
     services.value = []
-  }
-})
+  } finally { loading.value = false }
+}
 </script>
 
 <style scoped>
+.empty { padding: 25px 0; color: var(--ink-3); text-align: center; }
+.saved { padding: 13px; margin-bottom: 16px; background: #edf5ff; border-radius: 12px; display: flex; align-items: center; justify-content: space-between; gap: 10px; color: #2256a8; font-size: 14px; }
+.saved small { display: block; margin-top: 4px; color: var(--ink-3); }
+.service-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .search {
   width: min(320px, 100%);
 }
