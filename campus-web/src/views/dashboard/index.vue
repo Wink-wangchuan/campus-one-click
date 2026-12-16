@@ -1,6 +1,6 @@
 <template>
   <div class="page dashboard">
-    <section class="welcome">
+    <section class="welcome" :data-role="role">
       <div class="welcome-copy">
         <div class="greeting">{{ greeting }}，{{ user.presenting ? '演示' + role : user.name || role }}</div>
         <h1>{{ heading }}</h1>
@@ -236,7 +236,7 @@ button:disabled { cursor: progress; }
   overflow: hidden;
   padding: 25px 30px;
   border-radius: 19px;
-  background: #e9f5ff;
+  background: var(--sky, #e9f5ff);
   box-shadow: inset 0 0 0 1px #dbe9fa;
 }
 .welcome::before {
@@ -247,6 +247,22 @@ button:disabled { cursor: progress; }
   z-index: -1;
   background: linear-gradient(90deg, #e9f5ff 0%, #e9f5ffdc 24%, #e9f5ff00 65%),
     url('../../assets/campus-clocktower.webp') right 32% / 100% 122% no-repeat;
+}
+.welcome[data-role="辅导员"] {
+  --scene: url('../../assets/campus-courtyard.webp');
+  --sky: #e7f8f3;
+}
+.welcome[data-role="办事员"] {
+  --scene: url('../../assets/campus-service-hall.webp');
+  --sky: #fff6e7;
+}
+.welcome[data-role="管理员"] {
+  --scene: url('../../assets/campus-lakeside.webp');
+  --sky: #f0edff;
+}
+.welcome:is([data-role="辅导员"], [data-role="办事员"], [data-role="管理员"])::before {
+  background: linear-gradient(90deg, var(--sky) 0%, var(--sky) 12%, transparent 64%),
+    var(--scene) right 58% / cover no-repeat;
 }
 .welcome-copy { max-width: 61%; overflow-wrap: anywhere; }
 .greeting { color: #265ba3; font-weight: 600; font-size: 14px; }
