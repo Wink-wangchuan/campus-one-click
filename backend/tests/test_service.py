@@ -370,6 +370,22 @@ class ServiceTest(unittest.TestCase):
         _, manual = self.make_ticket("manual-retry", upload_id=uploaded["upload_id"])
         self.assertEqual(ticket["ticket_id"], manual["ticket"]["ticket_id"])
 
+    def test_ticket_photo_visibility(self):
+        with patch("vision_plugin.analyze_fault_image", return_value=VISION):
+            _, upload = self.post("/api/upload", {"data_b64": PHOTO})
+        _, result = self.make_ticket("photo-visibility", upload_id=upload["upload_id"])
+        ticket_id = result["ticket"]["ticket_id"]
+        ticket = store.get_ticket(ticket_id)
+        teacher = {"role": "教师", "user_id": "counselor"}
+        worker = {"role": "维修工", "user_id": "worker"}
+        for viewer in (teacher, worker):
+            self.assertIsNone(service.ticket_scope(viewer))
+            self.assertFalse(service.ticket_response(ticket, viewer)["image_path"])
+        for viewer in ("student-a", "admin"):
+            self.assertEqual(self.get("/api/tickets/" + ticket_id, viewer)[1]["image_path"], upload["image_path"])
+        Path(service.UPLOAD_DIR, upload["image_path"]).unlink()
+        self.assertFalse(self.get("/api/tickets/" + ticket_id)[1]["image_path"])
+
     def test_low_confidence_photo_requires_confirmation(self):
         vision = {**VISION, "confidence": 0.3, "need_confirm": True}
         with patch("vision_plugin.analyze_fault_image", return_value=vision):

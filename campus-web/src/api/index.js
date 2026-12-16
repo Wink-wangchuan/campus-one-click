@@ -67,7 +67,7 @@ export const aiTicketRate = (ticketId, data) =>
 export const aiDecision = (data) => request.post('/ai/decision', data)
 export const aiPolicies = () => request.get('/ai/policies')
 export const aiUploadBlob = (filename) =>
-  request.get(`/ai/uploads/${filename}`, { responseType: 'blob' })
+  request.get(`/ai/uploads/${encodeURIComponent(filename)}`, { responseType: 'blob', silent: true })
 
 // 材料照片需要带 JWT 取回，转成浏览器可直接展示的 blob 地址
 export const fetchUploadBlob = (imageUrl) =>

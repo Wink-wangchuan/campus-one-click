@@ -280,7 +280,8 @@ def ticket_scope(user: dict):
 def ticket_response(ticket: dict, user: dict = None) -> dict:
     result = {k: v for k, v in ticket.items() if k != "owner_id"}
     if result.get("image_path"):
-        result["image_path"] = upload_filename(result["image_path"])
+        name = upload_filename(result["image_path"])
+        result["image_path"] = name if user is None or can_read_upload(user, name) else ""
     # 教师可查看全校工单进度，但联系方式属于学生隐私，只对受理台/维修工可见
     if user and user.get("role") == "教师" and result.get("contact"):
         result["contact"] = "仅受理台可见"
@@ -291,6 +292,17 @@ def ticket_response(ticket: dict, user: dict = None) -> dict:
 
 def upload_filename(path: str) -> str:
     return path.replace("\\", "/").rsplit("/", 1)[-1]
+
+
+def can_read_upload(user, name: str) -> bool:
+    """列表和照片下载沿用同一访问规则，查看工单不代表可查看照片。"""
+    if name != upload_filename(name) or os.path.splitext(name)[1].lower() not in {
+            ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}:
+        return False
+    path = os.path.join(os.path.abspath(UPLOAD_DIR), name)
+    if os.path.dirname(os.path.realpath(path)) != os.path.realpath(UPLOAD_DIR) or not os.path.isfile(path):
+        return False
+    return auth.can(user, "ops.view") or bool(store.get_upload(stored_path=path, owner_id=user["user_id"]))
 
 
 def resolve_upload(body, user):
@@ -988,11 +1000,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not user:
                     return self._send(403, b"login required", "text/plain; charset=utf-8")
                 name = unquote(path[len("/uploads/"):])
-                if name != upload_filename(name) or os.path.splitext(name)[1].lower() not in {
-                        ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}:
-                    return self._send(404, b"upload not found", "text/plain; charset=utf-8")
-                if not auth.can(user, "ops.view") and not store.get_upload(
-                        stored_path=os.path.join(os.path.abspath(UPLOAD_DIR), name), owner_id=user["user_id"]):
+                if not can_read_upload(user, name):
                     return self._send(404, b"upload not found", "text/plain; charset=utf-8")
                 got = read_static(UPLOAD_DIR, name)
                 if not got:
